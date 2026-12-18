@@ -3,3 +3,6 @@ contact_links:
   - name: Security problem
     url: https://github.com/omnididact/Dictate/security/advisories/new
     about: Report security problems privately.
+  - name: Question or idea
+    url: https://github.com/omnididact/Dictate/discussions
+    about: Ask how something works or share an idea.
