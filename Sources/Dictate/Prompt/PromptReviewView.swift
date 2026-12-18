@@ -16,7 +16,8 @@ struct PromptReviewView: View {
         VStack(spacing: 10) {
             HStack(spacing: 7) {
                 DictateIcon("sparkles").foregroundStyle(DictateTheme.prompt)
-                Text(appState.selection != nil ? "Selected text" : review.isDraft ? "Clipboard preview" : "Prompt").fontWeight(.semibold)
+                Text(appState.selection != nil ? "Selection" : review.isDraft ? "Clipboard" : "Prompt").fontWeight(.semibold)
+                    .fixedSize()
                 badgeMenu("\(appState.promptProvider.name) · \(PromptProvider.modelName(appState.promptModel))") {
                     Picker("Provider", selection: retrying(\.promptProvider)) {
                         ForEach(PromptProvider.allCases) { Text($0.name).tag($0) }
@@ -127,12 +128,12 @@ struct PromptReviewView: View {
 
     private func badgeMenu<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         Menu(content: content) {
-            Text(title).foregroundStyle(.white.opacity(0.82))
+            Text(title).foregroundStyle(.white.opacity(0.82)).lineLimit(1)
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(ReviewBadgeButtonStyle())
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func tab(_ title: String, original: Bool) -> some View {
