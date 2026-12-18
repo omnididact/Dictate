@@ -672,7 +672,7 @@ struct TargetRoutingTests {
     }
 
     private func makeDefaults() -> (UserDefaults, String) {
-        let suite = "com.local.Dictate.routing.\(UUID().uuidString)"
+        let suite = "io.github.omnididact.Dictate.routing.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         return (defaults, suite)

@@ -168,7 +168,7 @@ final class DictationSession {
     private var warmUpTask: Task<Void, Never>?
     private var previewTask: Task<Void, Never>?
     private var idleUnloadTask: Task<Void, Never>?
-    private let logger = Logger(subsystem: "com.local.Dictate", category: "Dictation")
+    private let logger = Logger(subsystem: "io.github.omnididact.Dictate", category: "Dictation")
 
     init(
         audio: any DictationAudio = AudioRecorder(),

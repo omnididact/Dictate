@@ -150,7 +150,7 @@ struct OnboardingTests {
     }
 
     private func makeAppState() -> AppState {
-        let suite = "com.local.Dictate.tests.\(UUID().uuidString)"
+        let suite = "io.github.omnididact.Dictate.tests.\(UUID().uuidString)"
         return AppState(
             defaults: UserDefaults(suiteName: suite)!,
             session: DictationSession(audio: MockAudio(), transcriber: MockTranscriber(text: ""), idleUnloadDelay: nil),

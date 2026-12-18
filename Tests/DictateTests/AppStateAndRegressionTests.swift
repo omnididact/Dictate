@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct AppStateAndRegressionTests {
     private func makeDefaults() -> (defaults: UserDefaults, suiteName: String) {
-        let suiteName = "com.local.Dictate.tests.\(UUID().uuidString)"
+        let suiteName = "io.github.omnididact.Dictate.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         return (defaults, suiteName)

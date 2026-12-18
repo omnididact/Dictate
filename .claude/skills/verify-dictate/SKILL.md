@@ -17,7 +17,7 @@ Below, `dictatectl` means that path.
 
 ## Before you start: this drives the user's real desktop
 
-- Only one Dictate can run. The repo build shares the bundle id `com.local.Dictate`, the hotkey, settings and `~/Library/Application Support/Dictate/history.json` with the user's installed copy. `launch` quits the running copy gracefully, snapshots history and settings, and `cleanup` restores both and relaunches the copy it quit. Never run two verification sessions at once.
+- Only one Dictate can run. The repo build shares the bundle id `io.github.omnididact.Dictate`, the hotkey, settings and `~/Library/Application Support/Dictate/history.json` with the user's installed copy. `launch` quits the running copy gracefully, snapshots history and settings, and `cleanup` restores both and relaunches the copy it quit. Never run two verification sessions at once.
 - It needs the desktop to itself. It takes keyboard focus (TextEdit comes to the front) and speaks out loud, with the volume raised to 75% for each phrase and then restored. If the user types or clicks during a run, their keystrokes land in the target document and Dictate types into whatever they focused. Ask the user to leave the Mac alone for the run. `dictate` refuses to run, and fails afterwards, when TextEdit is not in front. Report that as "desktop in use", not as an app bug.
 - The shell running `dictatectl` needs Accessibility permission (doctor checks it). The app's own Accessibility and microphone grants survive rebuilds because `scripts/build_app.sh` signs with the stable local certificate in `.signing/`.
 

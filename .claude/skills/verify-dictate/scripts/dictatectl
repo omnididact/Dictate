@@ -7,7 +7,7 @@ STATE="$ROOT/.build/verify"
 ART_ROOT="$ROOT/verify-artifacts"
 APP="$ROOT/Dictate.app"
 BIN="$APP/Contents/MacOS/Dictate"
-BUNDLE_ID="com.local.Dictate"
+BUNDLE_ID="io.github.omnididact.Dictate"
 DATA="$HOME/Library/Application Support/Dictate"
 KEYS="$STATE/keys"
 

@@ -51,7 +51,7 @@ cat > "${CONTENTS_DIR}/Info.plist" << EOF
     <key>CFBundleExecutable</key>
     <string>Dictate</string>
     <key>CFBundleIdentifier</key>
-    <string>com.local.Dictate</string>
+    <string>io.github.omnididact.Dictate</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
