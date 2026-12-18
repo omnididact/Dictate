@@ -36,6 +36,20 @@ struct PromptEnhancerTests {
         }
     }
 
+    @Test func chosenModelAndEffortReachBothCLIs() throws {
+        let codex = PromptEnhancer(provider: .codex, style: .code, model: "gpt-6-sol", effort: "high").arguments
+        #expect(codex[try #require(codex.firstIndex(of: "--model")) + 1] == "gpt-6-sol")
+        #expect(codex.contains("model_reasoning_effort=\"high\""))
+
+        let claude = PromptEnhancer(provider: .claude, style: .code, model: "opus", effort: "max").arguments
+        #expect(claude[try #require(claude.firstIndex(of: "--model")) + 1] == "opus")
+        #expect(claude[try #require(claude.firstIndex(of: "--effort")) + 1] == "max")
+
+        let claudeDefault = PromptEnhancer(provider: .claude, style: .code, effort: "bogus").arguments
+        #expect(!claudeDefault.contains("--model"))
+        #expect(claudeDefault[try #require(claudeDefault.firstIndex(of: "--effort")) + 1] == "low")
+    }
+
     @Test func providersRejectEmptyOrFailedRewrites() throws {
         let codex = PromptEnhancer(provider: .codex, style: .code)
         let claude = PromptEnhancer(provider: .claude, style: .general)

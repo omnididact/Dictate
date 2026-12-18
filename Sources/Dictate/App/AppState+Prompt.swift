@@ -2,7 +2,18 @@ import AppKit
 
 extension AppState {
     var isSelectedProviderAvailable: Bool { availablePromptProviders.contains(promptProvider) }
-    var hasAlternateProviderAvailable: Bool { availablePromptProviders.contains(promptProvider.alternate) }
+    var promptModel: String {
+        get { promptModels[promptProvider.rawValue] ?? promptProvider.defaultModel }
+        set { promptModels[promptProvider.rawValue] = newValue }
+    }
+    var promptModelChoices: [String] {
+        let models = promptProvider.models
+        return models.contains(promptModel) ? models : models + [promptModel]
+    }
+    var promptEffort: String {
+        get { promptEfforts[promptProvider.rawValue] ?? PromptProvider.defaultEffort }
+        set { promptEfforts[promptProvider.rawValue] = newValue }
+    }
 
     var promptActive: Bool {
         switch dictationState {
@@ -149,7 +160,8 @@ extension AppState {
     private var enhancer: PromptEnhancer {
         let context: EnhancementContext = spokenEdit != nil || (selection != nil && promptRecording)
             ? .voiceEdit : .resolve(bundle: pasteDestination?.application.bundleIdentifier, enabled: contextualEnhance)
-        return PromptEnhancer(provider: promptProvider, style: promptStyle, context: context)
+        return PromptEnhancer(provider: promptProvider, style: promptStyle, context: context,
+                              model: promptModels[promptProvider.rawValue], effort: promptEfforts[promptProvider.rawValue])
     }
 
     func prepareEnhancer() {
@@ -163,6 +175,7 @@ extension AppState {
         let service = enhancer
         let instruction = spokenEdit
         let override = promptEnhancerOverride
+        let models = promptModels, efforts = promptEfforts
         let canFallback = fallbackPromptProvider && (override != nil || availablePromptProviders.contains(service.provider.alternate))
         keyboard.setPromptActive(true, review: nil)
         showOriginalPrompt = false
@@ -172,7 +185,8 @@ extension AppState {
                 if let override {
                     return try await override(provider, service.style, service.context, entry.text, instruction)
                 }
-                let svc = PromptEnhancer(provider: provider, style: service.style, context: service.context)
+                let svc = PromptEnhancer(provider: provider, style: service.style, context: service.context,
+                                         model: models[provider.rawValue], effort: efforts[provider.rawValue])
                 return try await svc.enhance(entry.text, instruction: instruction)
             }
 

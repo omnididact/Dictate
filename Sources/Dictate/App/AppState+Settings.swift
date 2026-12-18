@@ -161,6 +161,8 @@ extension AppState {
         static let calibratedVoiceDB = "dictate.calibratedVoiceDB"
         static let promptProvider = "dictate.promptProvider"
         static let promptStyle = "dictate.promptStyle"
+        static let promptModels = "dictate.promptModels"
+        static let promptEfforts = "dictate.promptEfforts"
         static let fallbackProvider = "dictate.fallbackProvider"
         static let showEnhanceStreamInPill = "dictate.showEnhanceStreamInPill"
         static let pauseMedia = "dictate.pauseMedia"

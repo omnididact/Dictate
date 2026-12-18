@@ -12,8 +12,26 @@ extension SettingsWindowView {
                     Spacer()
                     Picker("", selection: $appState.promptProvider) {
                         ForEach(PromptProvider.allCases) {
-                            Text($0 == .codex ? "Codex · GPT-6-Luna" : $0.name).tag($0)
+                            Text($0.name).tag($0)
                         }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                SettingsRow {
+                    Text("Model")
+                    Spacer()
+                    Picker("", selection: $appState.promptModel) {
+                        ForEach(appState.promptModelChoices, id: \.self) { Text(PromptProvider.modelName($0)).tag($0) }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+                SettingsRow {
+                    Text("Effort")
+                    Spacer()
+                    Picker("", selection: $appState.promptEffort) {
+                        ForEach(PromptProvider.efforts, id: \.self) { Text($0).tag($0) }
                     }
                     .labelsHidden()
                     .fixedSize()

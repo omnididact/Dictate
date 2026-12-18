@@ -100,6 +100,12 @@ final class AppState {
     var promptStyle: PromptStyle {
         didSet { defaults.set(promptStyle.rawValue, forKey: Keys.promptStyle) }
     }
+    var promptModels: [String: String] {
+        didSet { defaults.set(promptModels, forKey: Keys.promptModels) }
+    }
+    var promptEfforts: [String: String] {
+        didSet { defaults.set(promptEfforts, forKey: Keys.promptEfforts) }
+    }
     var fallbackPromptProvider: Bool {
         didSet { defaults.set(fallbackPromptProvider, forKey: Keys.fallbackProvider) }
     }
@@ -285,6 +291,8 @@ final class AppState {
         self.deliverHandler = deliverHandler
         self.promptProvider = PromptProvider(rawValue: defaults.string(forKey: Keys.promptProvider) ?? "") ?? .codex
         self.promptStyle = PromptStyle(rawValue: defaults.string(forKey: Keys.promptStyle) ?? "") ?? .code
+        self.promptModels = defaults.dictionary(forKey: Keys.promptModels) as? [String: String] ?? [:]
+        self.promptEfforts = defaults.dictionary(forKey: Keys.promptEfforts) as? [String: String] ?? [:]
         self.fallbackPromptProvider = defaults.object(forKey: Keys.fallbackProvider) as? Bool ?? true
         self.showEnhanceStreamInPill = defaults.object(forKey: Keys.showEnhanceStreamInPill) as? Bool ?? false
         self.pauseMediaWhileDictating = defaults.bool(forKey: Keys.pauseMedia)

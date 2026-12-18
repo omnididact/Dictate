@@ -17,32 +17,27 @@ struct PromptReviewView: View {
             HStack(spacing: 7) {
                 DictateIcon("sparkles").foregroundStyle(DictateTheme.prompt)
                 Text(appState.selection != nil ? "Selected text" : review.isDraft ? "Clipboard preview" : "Prompt").fontWeight(.semibold)
-                Button {
-                    appState.promptProvider = appState.promptProvider.alternate
-                    if !review.isDraft { appState.retryPrompt() }
-                } label: {
-                    Text(revision?.provider.name ?? appState.promptProvider.name)
-                        .foregroundStyle(.white.opacity(0.82))
+                badgeMenu("\(appState.promptProvider.name) · \(PromptProvider.modelName(appState.promptModel))") {
+                    Picker("Provider", selection: retrying(\.promptProvider)) {
+                        ForEach(PromptProvider.allCases) { Text($0.name).tag($0) }
+                    }
+                    .pickerStyle(.inline)
+                    Picker("Model", selection: retrying(\.promptModel)) {
+                        ForEach(appState.promptModelChoices, id: \.self) { Text(PromptProvider.modelName($0)).tag($0) }
+                    }
+                    Picker("Effort", selection: retrying(\.promptEffort)) {
+                        ForEach(PromptProvider.efforts, id: \.self) { Text($0).tag($0) }
+                    }
                 }
-                .buttonStyle(ReviewBadgeButtonStyle())
-                .disabled(!appState.hasAlternateProviderAvailable)
-                .help(appState.hasAlternateProviderAvailable
-                      ? (review.isDraft
-                         ? "Switch provider to \(appState.promptProvider.alternate.name)"
-                         : "Switch to \(appState.promptProvider.alternate.name) and retry")
-                      : "Using \(appState.promptProvider.name)")
+                .help(review.isDraft ? "Provider, model and effort" : "Change provider, model or effort and retry")
 
-                Button {
-                    appState.promptStyle = appState.promptStyle == .code ? .general : .code
-                    if !review.isDraft { appState.retryPrompt() }
-                } label: {
-                    Text(review.isDraft ? appState.promptStyle.rawValue : (revision?.style.rawValue ?? appState.promptStyle.rawValue))
-                        .foregroundStyle(.white.opacity(0.82))
+                badgeMenu(review.isDraft ? appState.promptStyle.rawValue : (revision?.style.rawValue ?? appState.promptStyle.rawValue)) {
+                    Picker("Style", selection: retrying(\.promptStyle)) {
+                        ForEach(PromptStyle.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.inline)
                 }
-                .buttonStyle(ReviewBadgeButtonStyle())
-                .help(review.isDraft
-                      ? "Switch prompt style (Code / General)"
-                      : "Switch prompt style and retry")
+                .help(review.isDraft ? "Prompt style" : "Change prompt style and retry")
 
                 Spacer()
                 Button { appState.dismissPrompt() } label: {
@@ -121,6 +116,23 @@ struct PromptReviewView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .buttonStyle(.plain)
+    }
+
+    private func retrying<Value>(_ keyPath: ReferenceWritableKeyPath<AppState, Value>) -> Binding<Value> {
+        Binding(get: { appState[keyPath: keyPath] }, set: {
+            appState[keyPath: keyPath] = $0
+            if !review.isDraft { appState.retryPrompt() }
+        })
+    }
+
+    private func badgeMenu<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        Menu(content: content) {
+            Text(title).foregroundStyle(.white.opacity(0.82))
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(ReviewBadgeButtonStyle())
+        .fixedSize()
     }
 
     private func tab(_ title: String, original: Bool) -> some View {

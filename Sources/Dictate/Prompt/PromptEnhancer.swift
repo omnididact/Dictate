@@ -24,6 +24,28 @@ enum PromptProvider: String, CaseIterable, Codable, Sendable, Identifiable {
     static var preferred: Self {
         allCases.first { $0.executable != nil } ?? .codex
     }
+
+    static let efforts = ["low", "medium", "high", "xhigh", "max"]
+    static let defaultEffort = "low"
+    var defaultModel: String { self == .codex ? "gpt-6-luna" : "" }
+
+    var models: [String] {
+        switch self {
+        case .codex: Self.cachedCodexModels() ?? [defaultModel]
+        case .claude: ["", "haiku", "sonnet", "opus", "fable"]
+        }
+    }
+
+    static func modelName(_ model: String) -> String { model.isEmpty ? "Default" : model }
+
+    private static func cachedCodexModels() -> [String]? {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/models_cache.json")
+        guard let data = try? Data(contentsOf: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let models = json["models"] as? [[String: Any]] else { return nil }
+        let slugs = models.filter { $0["visibility"] as? String == "list" }.compactMap { $0["slug"] as? String }
+        return slugs.isEmpty ? nil : slugs
+    }
 }
 
 enum PromptStyle: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -96,12 +118,16 @@ enum PromptError: LocalizedError, Equatable {
 }
 
 struct PromptEnhancer: Sendable {
-    static let codexModel = "gpt-6-luna"
     static let maxCharacters = 16_000
     let provider: PromptProvider
     let style: PromptStyle
 
     var context: EnhancementContext = .standard
+    var model: String?
+    var effort: String?
+
+    private var resolvedModel: String { model ?? provider.defaultModel }
+    private var resolvedEffort: String { effort.flatMap { PromptProvider.efforts.contains($0) ? $0 : nil } ?? PromptProvider.defaultEffort }
 
     func prepare() async {
         guard let executable = provider.executable else { return }
@@ -129,17 +155,18 @@ struct PromptEnhancer: Sendable {
         switch provider {
         case .codex:
             let instructions = "'''\(context.instructions(style: style))'''"
-            return ["-a", "never", "exec", "--model", Self.codexModel, "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
+            return ["-a", "never", "exec", "--model", resolvedModel, "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
                     "--sandbox", "read-only", "--color", "never",
                     "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "apps",
                     "--disable", "plugins", "--disable", "hooks", "--disable", "multi_agent",
                     "--enable", "skip_host_skill_discovery", "-c", "project_doc_max_bytes=0",
-                    "-c", "web_search=\"disabled\"", "-c", "model_reasoning_effort=\"low\"",
+                    "-c", "web_search=\"disabled\"", "-c", "model_reasoning_effort=\"\(resolvedEffort)\"",
                     "-c", "developer_instructions=\(instructions)", "-"]
         case .claude:
             return ["--print", "--safe-mode", "--tools", "", "--strict-mcp-config", "--disable-slash-commands",
                     "--no-session-persistence", "--permission-mode", "dontAsk", "--output-format", "json",
-                    "--effort", "low", "--system-prompt", context.instructions(style: style)]
+                    "--effort", resolvedEffort, "--system-prompt", context.instructions(style: style)]
+                + (resolvedModel.isEmpty ? [] : ["--model", resolvedModel])
         }
     }
 
