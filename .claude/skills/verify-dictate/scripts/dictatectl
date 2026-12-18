@@ -120,7 +120,7 @@ cmd_cleanup() {
         done < "$STATE/targets"
     fi
     [[ -f "$STATE/history.json.bak" ]] && cp "$STATE/history.json.bak" "$DATA/history.json"
-    [[ -f "$STATE/defaults.plist" ]] && defaults import "$BUNDLE_ID" "$STATE/defaults.plist"
+    if [[ -f "$STATE/defaults.plist" ]]; then defaults delete "$BUNDLE_ID" 2>/dev/null || true; defaults import "$BUNDLE_ID" "$STATE/defaults.plist"; fi
     [[ -f "$STATE/relaunch" ]] && open "$(cat "$STATE/relaunch")"
     local run=""; [[ -f "$STATE/run" ]] && run="$(cat "$STATE/run")"
     rm -f "$STATE/pid" "$STATE/run" "$STATE/targets" "$STATE/relaunch" "$STATE/history.json.bak" "$STATE/defaults.plist"
