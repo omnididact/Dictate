@@ -4,6 +4,7 @@
 .signing/
 *.app/
 *.zip
+*.dmg
 *.p12
 *.pem
 *.keychain-db

@@ -94,7 +94,7 @@ Turn on **Learn corrections** to let Dictate add entries by itself. When you fix
 
 ![A rambling spoken draft rewritten into a prompt and inserted into a chat box](media/prompt.gif)
 
-You need the [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://claude.com/claude-code), installed and signed in. Choose one in **Settings** > **AI enhance**.
+You need the [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://claude.com/claude-code), installed and signed in. Choose one in **Settings** > **AI enhance**, along with its model and effort. Higher effort gives a more careful rewrite but takes longer.
 
 1. Click in the chat box of an AI app.
 2. Press Right Option and Right Command together, and describe what you want.
