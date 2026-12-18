@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../../../.." && pwd)"
+SKILL="$ROOT/.claude/skills/verify-dictate"
+STATE="$ROOT/.build/verify"
+ART_ROOT="$ROOT/verify-artifacts"
+APP="$ROOT/Dictate.app"
+BIN="$APP/Contents/MacOS/Dictate"
+BUNDLE_ID="com.local.Dictate"
+DATA="$HOME/Library/Application Support/Dictate"
+KEYS="$STATE/keys"
+
+die() { echo "dictatectl: $*" >&2; exit 1; }
+run_dir() { [[ -f "$STATE/run" ]] || die "no active run; run 'dictatectl launch' first"; cat "$STATE/run"; }
+dictate_pids() { pgrep -f '/Contents/MacOS/Dictate$' || true; }
+
+build_keys() {
+    mkdir -p "$STATE"
+    if [[ ! -x "$KEYS" || "$SKILL/scripts/keys.swift" -nt "$KEYS" ]]; then
+        swiftc -O -o "$KEYS" "$SKILL/scripts/keys.swift"
+    fi
+}
+
+cmd_launch() {
+    [[ -f "$STATE/pid" ]] && die "a verification run is already active ($(cat "$STATE/run")); run 'dictatectl cleanup' first"
+    [[ "${1:-}" == "--no-build" ]] || "$ROOT/scripts/build_app.sh" >/dev/null
+    build_keys
+    local run="$ART_ROOT/$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$run"
+    echo "$run" > "$STATE/run"
+
+    local others; others="$(dictate_pids)"
+    if [[ -n "$others" ]]; then
+        ps -o command= -p "$(echo "$others" | head -1)" | sed 's#/Contents/MacOS/Dictate$##' > "$STATE/relaunch"
+        osascript -e "tell application id \"$BUNDLE_ID\" to quit" >/dev/null 2>&1 || true
+        for _ in {1..20}; do [[ -z "$(dictate_pids)" ]] && break; sleep 0.25; done
+        [[ -z "$(dictate_pids)" ]] || die "could not quit the running Dictate; quit it yourself and retry"
+    fi
+    [[ -f "$DATA/history.json" ]] && cp "$DATA/history.json" "$STATE/history.json.bak"
+    defaults export "$BUNDLE_ID" "$STATE/defaults.plist" 2>/dev/null || true
+
+    open -n "$APP"
+    for _ in {1..40}; do [[ -n "$(dictate_pids)" ]] && break; sleep 0.25; done
+    local pid; pid="$(dictate_pids)"
+    [[ -n "$pid" ]] || die "Dictate did not start"
+    echo "$pid" > "$STATE/pid"
+    sleep 4
+    echo "launched pid $pid; evidence -> $run"
+}
+
+cmd_doctor() {
+    local ok=0
+    check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; ok=1; fi; }
+    local pids; pids="$(dictate_pids)"
+    check "exactly one Dictate running" '[[ $(echo "$pids" | grep -c .) -eq 1 ]]'
+    check "it is this repo's build" '[[ "$(ps -o command= -p "$pids" 2>/dev/null)" == "$BIN" ]]'
+    check "it is the instance this run started" '[[ -f "$STATE/pid" && "$(cat "$STATE/pid")" == "$pids" ]]'
+    check "app binary is newer than every source file" '[[ -z "$(find "$ROOT/Sources" -name "*.swift" -newer "$BIN")" ]]'
+    check "Parakeet model is installed" '[[ -d "$HOME/Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v2-coreml" ]]'
+    build_keys
+    check "this shell may post key events (Accessibility)" '"$KEYS" trusted >/dev/null'
+    check "speakers are not muted" '[[ "$(osascript -e "output muted of (get volume settings)")" == "false" ]]'
+    return $ok
+}
+
+cmd_target() {
+    local run; run="$(run_dir)"
+    local file="$run/${1:-target}.txt"
+    : > "$file"
+    open -a TextEdit "$file"
+    for _ in {1..20}; do [[ "$("$KEYS" frontmost)" == com.apple.TextEdit* ]] && break; sleep 0.25; done
+    sleep 0.5
+    [[ "$("$KEYS" frontmost)" == com.apple.TextEdit* ]] || die "TextEdit did not come to the front"
+    echo "$(basename "$file")" >> "$STATE/targets"
+    echo "focused $file"
+}
+
+cmd_say() {
+    local vol; vol="$(osascript -e 'output volume of (get volume settings)')"
+    osascript -e "set volume output volume ${SAY_VOLUME:-75}"
+    say -r "${SAY_RATE:-170}" "$*" || true
+    osascript -e "set volume output volume $vol"
+}
+
+require_target_front() {
+    [[ "$("$KEYS" frontmost)" == com.apple.TextEdit* ]] \
+        || die "TextEdit is not in front ($("$KEYS" frontmost)); the desktop is in use, so stop and ask for it to be left idle"
+}
+
+cmd_dictate() {
+    require_target_front
+    "$KEYS" right-option; sleep 1.2
+    cmd_say "$@"; sleep 1.5
+    "$KEYS" right-option; sleep "${SETTLE:-3}"
+    require_target_front
+    cmd_read
+}
+
+cmd_read() {
+    local name; name="$(tail -1 "$STATE/targets" 2>/dev/null)" || true
+    [[ -n "$name" ]] || die "no target; run 'dictatectl target' first"
+    osascript -e "tell application \"System Events\" to tell process \"TextEdit\" to get value of text area 1 of scroll area 1 of (first window whose name starts with \"$name\")"
+}
+cmd_keys() { build_keys; "$KEYS" "$@"; }
+cmd_shot() { local run; run="$(run_dir)"; screencapture -x "$run/${1:-shot}.png"; echo "$run/${1:-shot}.png"; }
+cmd_history() { python3 -c 'import json,sys; [print(e["text"]) for e in json.load(open(sys.argv[1]))[:int(sys.argv[2])]]' "$DATA/history.json" "${1:-1}"; }
+
+cmd_cleanup() {
+    if [[ -f "$STATE/pid" ]]; then
+        local pid; pid="$(cat "$STATE/pid")"
+        if [[ "$(ps -o command= -p "$pid" 2>/dev/null)" == "$BIN" ]]; then
+            kill "$pid" 2>/dev/null || true
+            for _ in {1..20}; do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+        fi
+    fi
+    if [[ -f "$STATE/targets" ]]; then
+        while read -r name; do
+            osascript -e "tell application id \"com.apple.TextEdit\" to close (every document whose name is \"$name\") saving no" >/dev/null 2>&1 || true
+        done < "$STATE/targets"
+    fi
+    [[ -f "$STATE/history.json.bak" ]] && cp "$STATE/history.json.bak" "$DATA/history.json"
+    [[ -f "$STATE/defaults.plist" ]] && defaults import "$BUNDLE_ID" "$STATE/defaults.plist"
+    [[ -f "$STATE/relaunch" ]] && open "$(cat "$STATE/relaunch")"
+    local run=""; [[ -f "$STATE/run" ]] && run="$(cat "$STATE/run")"
+    rm -f "$STATE/pid" "$STATE/run" "$STATE/targets" "$STATE/relaunch" "$STATE/history.json.bak" "$STATE/defaults.plist"
+    echo "cleaned up; evidence kept at ${run:-$ART_ROOT}"
+}
+
+case "${1:-help}" in
+    launch|doctor|target|say|dictate|read|keys|shot|history|cleanup) c="$1"; shift; "cmd_$c" "$@" ;;
+    *) sed -n '/^## Commands/,/^## /p' "$SKILL/SKILL.md" ;;
+esac

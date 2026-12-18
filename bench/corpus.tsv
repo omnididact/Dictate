@@ -1,0 +1,31 @@
+id	voice	rate	text
+clean-01	Samantha	180	Can you send me the latest version of the report before lunch?
+clean-02	Daniel	180	I think we should move the meeting to Thursday afternoon.
+clean-03	Karen	180	Please remind me to call my sister when I get home tonight.
+clean-04	Moira	180	The weather was perfect for a long walk along the river.
+clean-05	Samantha	190	Thanks for your help yesterday, it made a real difference.
+clean-06	Daniel	175	Let's grab coffee next week and talk about the new project.
+long-01	Samantha	180	I wanted to give you a quick update on the website redesign. The design team finished the new homepage mockups last Friday, and the feedback from the stakeholders has been mostly positive. There are still a few open questions about the navigation menu and the color of the main buttons. We plan to resolve those by the end of next week and start building the first pages right after that.
+long-02	Daniel	180	Yesterday I spent most of the afternoon cleaning out the garage. There were boxes of old books, a broken bicycle, and at least three lamps that nobody remembers buying. I sorted everything into piles for donating, selling, and throwing away. By the evening the car finally fit inside again, which felt like a small victory after months of parking on the street.
+long-03	Karen	185	For the trip next month, we need to book the flights, reserve a hotel near the old town, and figure out how to get from the airport to the city center. My suggestion is that we take the train, because it is cheaper than a taxi and usually faster during rush hour. Let me know if you would rather rent a car instead, since that would change our plans for the weekend.
+long-04	Moira	175	When you get a chance, could you look over the budget spreadsheet I shared this morning? I am mostly worried about the travel costs and the software licenses, which seem much higher than last year. If anything looks wrong, leave a comment directly in the file and I will fix it before the meeting. After that we can send the final version to the finance team for approval.
+pause-01	Samantha	180	I think the main problem is [[slnc 1200]] that we never agreed on the deadline.
+pause-02	Daniel	180	We could try the other approach [[slnc 1500]] but it might take a lot longer.
+pause-03	Karen	180	The thing I keep coming back to is [[slnc 1300]] how the users will actually feel about it.
+pause-04	Moira	180	That sounds like a good plan. [[slnc 2200]] Let's start with the easy parts first.
+pause-05	Samantha	180	The package arrived this morning. [[slnc 2500]] Unfortunately the box was damaged. [[slnc 2000]] I will ask for a replacement.
+pause-06	Daniel	180	I finished reading the proposal. [[slnc 3000]] Overall it looks solid, but the timeline is too aggressive.
+num-01	Samantha	180	The meeting is on March 3rd at 2:30 in the afternoon.
+num-02	Daniel	180	The total came to $48.75 including tax.
+num-03	Karen	180	We shipped 1,250 units in 2023 and expect about 3,000 next year.
+num-04	Moira	180	My flight leaves at 7:45 on December 12th, 2026.
+num-05	Samantha	190	Version 2.4 fixed 17 bugs and improved startup time by 40%.
+jargon-01	Daniel	180	Deploy the service to Kubernetes and point it at the PostgreSQL replica.
+jargon-02	Samantha	180	Refactor the API client to use TypeScript generics instead of any.
+jargon-03	Karen	180	The Redis cache keeps evicting keys, so check the TTL and the max memory policy.
+jargon-04	Moira	180	Run the GraphQL migration, then rebuild the Docker image and push it to the registry.
+jargon-05	Samantha	185	Our React hooks call useEffect twice in strict mode, which breaks the WebSocket handshake.
+fast-01	Samantha	240	I need you to finish the slides, email the client, and book a room for tomorrow morning.
+fast-02	Daniel	260	Honestly the quickest way to fix this is to restart the server and clear the cache.
+fast-03	Karen	250	Tell the team the release is delayed until Monday because the tests are still failing.
+fast-04	Moira	280	Before you leave tonight, lock the back door, turn off the lights, and feed the cat.

@@ -1,0 +1,16 @@
+.DS_Store
+.build/
+.swiftpm/
+.signing/
+*.app/
+*.zip
+*.p12
+*.pem
+*.keychain-db
+.env
+.env.*
+xcuserdata/
+verify-artifacts/
+.claude/settings.local.json
+bench/corpus/
+bench/results/

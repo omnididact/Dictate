@@ -1,0 +1,23 @@
+{
+  "originHash" : "9672893125aaebcb289034191cfa4f91d09a490978328e3841d124659a45fb97",
+  "pins" : [
+    {
+      "identity" : "libfvad-spm",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/RealChar/libfvad-spm.git",
+      "state" : {
+        "revision" : "c3a048491e0a9a8e3dfc494f21ba04e25069af3b"
+      }
+    },
+    {
+      "identity" : "sparkle",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/sparkle-project/Sparkle",
+      "state" : {
+        "revision" : "bef2743ccad93e1c04e70c44cd80252d90d2637f",
+        "version" : "2.11.0"
+      }
+    }
+  ],
+  "version" : 3
+}

@@ -1,0 +1,40 @@
+name: Bug report
+description: Something in Dictate does not work as expected.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Say what you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Notes.
+        2. Press Right Option and say "hello world".
+        3. Press Right Option again.
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App you dictated into
+      placeholder: Notes, Slack, Safari, Xcode
+  - type: input
+    id: version
+    attributes:
+      label: Dictate version
+      description: In Finder, select Dictate in Applications and press Command-I.
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "15.5"
+    validations:
+      required: true

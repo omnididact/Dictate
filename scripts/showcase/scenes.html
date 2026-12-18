@@ -1,0 +1,640 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Dictate showcase scenes</title>
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #000; }
+#stage {
+  position: absolute; left: 0; top: 0; overflow: hidden; color: #fff;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.desk { position: absolute; inset: 0; background: radial-gradient(130% 100% at 30% 0%, #b4b8c0 0%, #9a9ea7 50%, #858993 100%); }
+.layer { position: absolute; inset: 0; }
+svg { display: block; flex: none; }
+
+/* Generic macOS windows */
+.win {
+  position: absolute; border-radius: 12px; background: #1e1e1f; overflow: hidden;
+  box-shadow: 0 0 0 .5px rgba(0,0,0,.55), inset 0 0 0 .5px rgba(255,255,255,.14), 0 22px 50px rgba(0,0,0,.34), 0 4px 12px rgba(0,0,0,.22);
+}
+.tb {
+  position: relative; height: 30px; display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 600; color: rgba(255,255,255,.82); background: #2a2a2c; border-bottom: .5px solid rgba(0,0,0,.6);
+}
+.lights { position: absolute; left: 12px; top: 9px; display: flex; gap: 8px; }
+.sw .lights, .ob .lights { left: 14px; top: 14px; z-index: 1; }
+.lights i { display: block; width: 12px; height: 12px; border-radius: 6px; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.2); }
+.doc { padding: 16px 20px; font-size: 15px; line-height: 1.55; color: rgba(255,255,255,.9); }
+.caret { display: inline-block; width: 1.5px; height: 18px; background: #0a84ff; vertical-align: -3px; margin-left: 1px; }
+.mark-del { background: rgba(255,69,58,.35); text-decoration: line-through; text-decoration-color: rgba(255,120,110,.9); border-radius: 3px; }
+.mark-new { border-radius: 3px; }
+.sel { background: #3f638b; }
+
+/* The pill */
+.pill {
+  position: absolute; border-radius: 22px; overflow: hidden; color: #fff; font-size: 12px; font-weight: 500; white-space: nowrap;
+  border: 1px solid transparent;
+  background:
+    linear-gradient(rgba(255,255,255,.13) 0%, rgba(255,255,255,.045) 28%, rgba(255,255,255,0) 54%, rgba(255,255,255,.03) 100%) padding-box,
+    linear-gradient(#09090b, #09090b) padding-box,
+    linear-gradient(135deg, rgba(255,255,255,.68), rgba(255,255,255,.22) 28%, rgba(255,255,255,.10) 62%, rgba(255,255,255,.32)) border-box;
+  box-shadow: 0 5px 20px rgba(0,0,0,.5);
+}
+.pill.live::after { content: ""; position: absolute; inset: 0; border-radius: 22px; box-shadow: inset 0 -1px 0 rgba(173,214,255,.22); pointer-events: none; }
+.glow { position: absolute; height: 26px; border-radius: 50%; background: radial-gradient(closest-side, rgba(190,205,255,.30), rgba(190,205,255,0)); filter: blur(6px); }
+.bar { display: flex; align-items: center; gap: 9px; padding: 0 9px; height: 42px; }
+.ctr { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 32px; }
+.trail { display: flex; gap: 5px; flex: none; }
+.tm { font-variant-numeric: tabular-nums; color: rgba(255,255,255,.65); flex: none; }
+.pb {
+  flex: none; width: 26px; height: 26px; border-radius: 13px; display: flex; align-items: center; justify-content: center; gap: 4px;
+  background: linear-gradient(rgba(255,255,255,.16), rgba(184,184,184,.04));
+  box-shadow: inset 0 .75px 0 rgba(255,255,255,.30), inset 0 0 0 .75px rgba(255,255,255,.09);
+}
+.pb.hot { background: linear-gradient(rgba(255,255,255,.24), rgba(184,184,184,.11)); }
+.pb.press { background: linear-gradient(rgba(255,255,255,.34), rgba(184,184,184,.20)); }
+.pb.elev { background: linear-gradient(rgba(255,255,255,.25), rgba(140,140,140,.08)); box-shadow: inset 0 .75px 0 rgba(255,255,255,.5), inset 0 0 0 .75px rgba(255,255,255,.13); }
+.pb.elev.hot { background: linear-gradient(rgba(255,255,255,.34), rgba(140,140,140,.16)); }
+.pb.tint { background: linear-gradient(rgba(255,159,10,.20), rgba(255,159,10,.10)); box-shadow: inset 0 .75px 0 rgba(255,159,10,.55), inset 0 0 0 .75px rgba(255,159,10,.28); }
+.pb.tint.hot { background: linear-gradient(rgba(255,159,10,.28), rgba(255,159,10,.16)); }
+.pb.solid { background: linear-gradient(rgb(199,173,255), rgba(199,173,255,.88)); box-shadow: inset 0 .75px 0 rgba(255,255,255,.4); }
+.pb.wide { width: auto; padding: 0 9px; font-size: 11px; font-weight: 600; color: rgba(255,255,255,.92); }
+.sq { width: 9.5px; height: 9.5px; border-radius: 2.5px; background: linear-gradient(rgba(255,255,255,.96), #c2c2c2); box-shadow: 0 .5px 2px rgba(255,255,255,.25); }
+.si { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; flex: none; }
+.drawer { white-space: normal; }
+.hair { height: .5px; margin: 0 13px; background: rgba(255,255,255,.09); }
+.tx { padding: 8px 13px; line-height: 18px; color: rgba(255,255,255,.94); }
+
+/* Prompt review (inside the pill canvas) */
+.rv { position: absolute; inset: 0; padding: 11px 15px; display: flex; flex-direction: column; gap: 10px; white-space: normal; }
+.rh { display: flex; align-items: center; gap: 7px; height: 26px; white-space: nowrap; }
+.badge { padding: 2px 7px; border-radius: 10px; background: rgba(255,255,255,.10); color: rgba(255,255,255,.82); }
+.rx { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; }
+.tabs { display: flex; gap: 2px; padding: 3px; border-radius: 16px; background: rgba(255,255,255,.07); }
+.tab { flex: 1; height: 24px; line-height: 24px; text-align: center; border-radius: 12px; }
+.tab.on { background: rgba(255,255,255,.14); }
+.tab.hot:not(.on) { background: rgba(255,255,255,.06); }
+.rt { flex: 1; line-height: 18px; padding: 0 2px; overflow: hidden; }
+.rdiv { height: 1px; background: rgba(255,255,255,.12); flex: none; }
+.rf { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+.subtle { padding: 4px 6px; border-radius: 12px; display: flex; align-items: center; gap: 5px; }
+.subtle.hot { background: rgba(255,255,255,.10); }
+.subtle.press { background: rgba(255,255,255,.18); }
+.primary { height: 28px; padding: 0 12px; border-radius: 14px; background: #fff; color: #000; display: flex; align-items: center; gap: 6px; }
+.primary.hot { background: rgba(255,255,255,.92); }
+.primary.press { background: rgba(255,255,255,.82); }
+
+/* Overlays */
+.keys { position: absolute; left: 22px; bottom: 22px; display: flex; align-items: center; gap: 6px; }
+.kc {
+  height: 30px; padding: 0 10px; border-radius: 8px; display: flex; align-items: center; color: #fff; font-size: 13px; font-weight: 600;
+  background: linear-gradient(rgba(255,255,255,.14), rgba(255,255,255,.03)), #09090b;
+  box-shadow: inset 0 .75px 0 rgba(255,255,255,.32), inset 0 0 0 .75px rgba(255,255,255,.12), 0 2px 0 #000, 0 4px 10px rgba(0,0,0,.3);
+}
+.kc.down { transform: translateY(2px); background: linear-gradient(rgba(97,189,255,.30), rgba(97,189,255,.12)), #09090b; box-shadow: inset 0 .75px 0 rgba(255,255,255,.32), inset 0 0 0 .75px rgba(97,189,255,.5), 0 0 0 #000, 0 1px 4px rgba(0,0,0,.3); }
+.plus { color: #fff; font-size: 15px; font-weight: 600; text-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.say {
+  position: absolute; left: 50%; transform: translateX(-50%); padding: 7px 14px 7px 11px; border-radius: 11px; white-space: nowrap;
+  display: flex; align-items: center; gap: 8px; font-size: 14px; background: #09090b; box-shadow: inset 0 0 0 .75px rgba(255,255,255,.16), 0 6px 18px rgba(0,0,0,.3);
+}
+.say .who { font-size: 11px; font-weight: 600; letter-spacing: .02em; color: rgba(255,255,255,.55); text-transform: uppercase; }
+.say .hl { color: rgb(97,189,255); }
+.ptr { position: absolute; pointer-events: none; transform-origin: 2px 2px; filter: drop-shadow(0 1px 1.5px rgba(0,0,0,.35)); }
+.ripple { position: absolute; border-radius: 50%; border: 2px solid rgba(255,255,255,.9); pointer-events: none; }
+
+/* Chat and mail windows */
+.msg { display: flex; gap: 10px; padding: 14px 16px 0; font-size: 13.5px; line-height: 1.45; color: rgba(255,255,255,.88); }
+.avatar { width: 24px; height: 24px; border-radius: 12px; background: #3a3a3e; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: rgba(255,255,255,.75); flex: none; }
+.bubble { background: #2c2c2f; border-radius: 12px; padding: 8px 12px; max-width: 420px; }
+.input {
+  position: absolute; left: 14px; right: 14px; bottom: 12px; min-height: 58px; border-radius: 12px; background: #262628;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); padding: 10px 46px 10px 14px; font-size: 14px; line-height: 1.4; color: rgba(255,255,255,.92);
+}
+.input .ph { color: rgba(255,255,255,.38); }
+.send { position: absolute; right: 10px; bottom: 10px; width: 26px; height: 26px; border-radius: 13px; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,.16); }
+.send.ready { background: #fff; }
+.mrow { display: flex; gap: 8px; padding: 9px 18px; font-size: 13.5px; border-bottom: .5px solid rgba(255,255,255,.1); }
+.mrow .k { color: rgba(255,255,255,.45); width: 58px; }
+.mbody { padding: 14px 18px; font-size: 14px; line-height: 1.55; color: rgba(255,255,255,.9); }
+
+/* Settings window */
+.sw { position: absolute; width: 680px; height: 500px; border-radius: 12px; background: #000; overflow: hidden; display: flex; transform-origin: 0 0;
+  box-shadow: 0 0 0 .5px rgba(0,0,0,.6), inset 0 0 0 .5px rgba(255,255,255,.16), 0 22px 50px rgba(0,0,0,.36); }
+.side { width: 186px; flex: none; padding: 38px 10px 0; border-right: .75px solid rgba(255,255,255,.08); }
+.brand { display: flex; align-items: center; gap: 9px; padding: 0 4px; margin-bottom: 14px; font-size: 14px; font-weight: 600; }
+.nav { display: flex; align-items: center; gap: 8px; padding: 7px 10px; margin-bottom: 2px; border-radius: 7.5px; font-size: 12.5px; color: rgba(255,255,255,.78); }
+.nav.on { color: #fff; font-weight: 500; background: rgba(97,189,255,.25); box-shadow: inset 0 0 0 .75px rgba(255,255,255,.28); }
+.nav .badge2 { margin-left: auto; font-size: 10.5px; color: rgba(255,255,255,.42); }
+.pane { flex: 1; padding: 24px 24px 0; display: flex; flex-direction: column; gap: 14px; }
+.ph1 { font-size: 18px; font-weight: 600; }
+.sh { font-size: 12px; font-weight: 600; color: rgba(255,255,255,.62); padding-left: 3px; margin-bottom: -6px; display: flex; align-items: center; }
+.grp { border-radius: 10px; background: rgba(255,255,255,.038); box-shadow: inset 0 0 0 .75px rgba(255,255,255,.08); }
+.row { display: flex; align-items: center; gap: 10px; padding: 10px 13px; font-size: 12.5px; color: rgba(255,255,255,.9); position: relative; }
+.row.div::after { content: ""; position: absolute; left: 13px; right: 13px; bottom: 0; height: .65px; background: rgba(255,255,255,.065); }
+.detail { font-size: 10.5px; color: rgba(255,255,255,.48); margin-top: 2px; }
+.sw-t { margin-left: auto; width: 30px; height: 17px; border-radius: 9px; background: rgba(255,255,255,.16); position: relative; box-shadow: inset 0 0 0 .75px rgba(255,255,255,.14); }
+.sw-t.on { background: rgb(97,189,255); }
+.sw-t i { position: absolute; top: 1.5px; left: 1.5px; width: 14px; height: 14px; border-radius: 7px; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); }
+.sw-t.on i { left: 14.5px; }
+.field { height: 24px; border-radius: 6px; background: #1d1d1f; box-shadow: inset 0 0 0 .75px rgba(255,255,255,.16); padding: 0 6px; display: flex; align-items: center; font-size: 12.5px; color: #fff; white-space: nowrap; }
+.field.focus { box-shadow: inset 0 0 0 .75px rgba(255,255,255,.16), 0 0 0 3px rgba(97,189,255,.55); }
+.field .ph { color: rgba(255,255,255,.3); }
+.field .caret { height: 14px; vertical-align: -2px; background: rgb(97,189,255); }
+.addrule { display: flex; align-items: center; gap: 5px; margin-left: auto; padding: 4px 9px; border-radius: 6px; background: rgba(255,255,255,.08); font-size: 11px; font-weight: 500; color: #fff; }
+.addrule.hot { background: rgba(255,255,255,.13); }
+.addrule.press { background: rgba(255,255,255,.2); }
+
+/* Setup window */
+.ob { position: absolute; width: 680px; height: 460px; border-radius: 12px; background: #000; overflow: hidden; display: flex;
+  box-shadow: 0 0 0 .5px rgba(0,0,0,.6), inset 0 0 0 .5px rgba(255,255,255,.16), 0 22px 50px rgba(0,0,0,.36); }
+.rail { width: 190px; flex: none; padding: 40px 12px 14px; display: flex; flex-direction: column; gap: 3px; border-right: .75px solid rgba(255,255,255,.08); }
+.rail .brand { margin-bottom: 9px; gap: 9px; }
+.step { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 7.5px; font-size: 12.5px; color: rgba(255,255,255,.62); }
+.step.cur { color: #fff; font-weight: 500; background: rgba(97,189,255,.25); box-shadow: inset 0 0 0 .75px rgba(255,255,255,.28); }
+.step.locked { opacity: .4; }
+.meter { margin-top: auto; padding: 0 4px; font-size: 11px; color: rgba(255,255,255,.56); display: flex; flex-direction: column; gap: 5px; font-variant-numeric: tabular-nums; }
+.track { border-radius: 4px; background: rgba(255,255,255,.12); overflow: hidden; }
+.track i { display: block; height: 100%; background: rgb(97,189,255); border-radius: 4px; }
+.obp { flex: 1; padding: 44px 32px 24px; display: flex; flex-direction: column; gap: 10px; }
+.obp h1 { margin: 0; font-size: 22px; font-weight: 600; }
+.obc { font-size: 14px; color: rgba(255,255,255,.62); max-width: 400px; line-height: 1.32; display: flex; flex-direction: column; gap: 14px; }
+.obc b { color: #fff; }
+.obf { margin-top: auto; display: flex; align-items: center; font-size: 12px; color: rgba(255,255,255,.56); }
+.obtn { margin-left: auto; padding: 7px 14px; border-radius: 8px; background: #fff; color: #000; font-size: 13px; font-weight: 500; }
+.obtn.off { opacity: .35; }
+.obtn.press { opacity: .8; }
+.practice { min-height: 64px; border-radius: 10px; background: rgba(255,255,255,.07); padding: 10px 12px; font-size: 14px; color: #fff; }
+.cheat { display: grid; grid-template-columns: auto 1fr; gap: 9px 12px; align-items: center; font-size: 12px; }
+.cap { justify-self: start; height: 22px; min-width: 26px; padding: 0 6px; border-radius: 5px; display: flex; align-items: center; font-weight: 600; color: #fff; background: rgba(255,255,255,.14); box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script>
+"use strict";
+const W = 800, H = 520;
+window.scenes = {
+  dictate:     { duration: 7.6, width: W, height: H },
+  corrections: { duration: 8.4, width: W, height: H },
+  pill:        { duration: 7.8, width: W, height: H },
+  prompt:      { duration: 8.8, width: W, height: H },
+  edit:        { duration: 8.6, width: W, height: H },
+  dictionary:  { duration: 8.8, width: W, height: H },
+  setup:       { duration: 9.0, width: W, height: H },
+};
+
+const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+const prog = (t, a, b) => clamp((t - a) / (b - a));
+const ease = x => x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+const ep = (t, a, b) => ease(prog(t, a, b));
+const lerp = (a, b, x) => a + (b - a) * x;
+const within = (t, a, b) => t >= a && t < b;
+const fadeIO = (t, a, b, fi = .18, fo = .18) => Math.min(ep(t, a, a + fi), 1 - ep(t, b - fo, b));
+const words = (s, t, a, b) => { const w = s.split(" "); return w.slice(0, Math.ceil(prog(t, a, b) * w.length - 1e-9)).join(" "); };
+const chars = (s, t, a, b) => s.slice(0, Math.round(prog(t, a, b) * s.length));
+const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s) % 60).padStart(2, "0")}`;
+const caretOn = t => (t % 1) < .55;
+const caret = t => `<span class="caret" style="opacity:${caretOn(t) ? 1 : 0}"></span>`;
+const level = (t, ranges) => ranges.some(([a, b]) => within(t, a - .1, b + .15))
+  ? .42 + .45 * Math.abs(Math.sin(t * 5.3) * Math.sin(t * 2.2 + .7)) : .06;
+
+const C = { orange: "#ff9f0a", green: "#30d158", prompt: "rgb(199,173,255)", proc: "rgb(97,189,255)" };
+
+const svg = (body, s, vb = 24) => `<svg width="${s}" height="${s}" viewBox="0 0 ${vb} ${vb}">${body}</svg>`;
+const st = (c, w = 2) => `fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"`;
+function star(cx, cy, r) {
+  const k = r * .2;
+  return `M${cx} ${cy - r}Q${cx + k} ${cy - k} ${cx + r} ${cy}Q${cx + k} ${cy + k} ${cx} ${cy + r}Q${cx - k} ${cy + k} ${cx - r} ${cy}Q${cx - k} ${cy - k} ${cx} ${cy - r}Z`;
+}
+const ic = {
+  mic: c => `<rect x="8" y="1.5" width="8" height="13.5" rx="4" fill="${c}"/><path d="M4.8 11a7.2 7.2 0 0 0 14.4 0M12 18.2v3.3M8.3 21.6h7.4" ${st(c, 2)}/>`,
+  micLine: c => `<rect x="8.5" y="2" width="7" height="12.5" rx="3.5" ${st(c, 1.7)}/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5M8.5 21.5h7" ${st(c, 1.7)}/>`,
+  micSlash: (c, gap) => ic.mic(c) + `<path d="M3.5 2.5L20.5 21.5" ${st(gap, 4.5)}/><path d="M3.5 2.5L20.5 21.5" ${st(c, 2)}/>`,
+  up: c => `<path d="M4.5 16L12 8.5L19.5 16" ${st(c, 2.6)}/>`,
+  down: c => `<path d="M4.5 8.5L12 16L19.5 8.5" ${st(c, 2.6)}/>`,
+  sparkles: c => `<path d="${star(14.5, 14.5, 8.5)}${star(6.3, 5.3, 4)}${star(3.6, 13.2, 2.2)}" fill="${c}"/>`,
+  sparkLine: c => `<path d="${star(14.5, 14.5, 8)}${star(6.3, 5.3, 3.8)}" ${st(c, 1.5)}/>`,
+  check: (c, mark = "#141416") => `<circle cx="12" cy="12" r="11" fill="${c}"/><path d="M6.8 12.4l3.4 3.4 6.8-7.2" ${st(mark, 2.5)}/>`,
+  tick: c => `<path d="M6 12.5l4 4 8-9" ${st(c, 3)}/>`,
+  undo: c => `<path d="M8.5 3.5L3.5 8.5l5 5M3.5 8.5H14a6 6 0 0 1 0 12h-4" ${st(c, 2.4)}/>`,
+  copy: c => `<rect x="8.5" y="2.5" width="12" height="15" rx="2.5" ${st(c, 1.9)}/><path d="M5 7v12.5A2.5 2.5 0 0 0 7.5 22H15" ${st(c, 1.9)}/>`,
+  bars: c => `<path d="M3 10v4M6.5 7v10M10 3v18M13.5 6v12M17 9v6M20.5 11v2" ${st(c, 1.9)}/>`,
+  x: c => `<path d="M5.5 5.5L18.5 18.5M18.5 5.5L5.5 18.5" ${st(c, 2.3)}/>`,
+  retry: c => `<path d="M19.5 12.5a7.5 7.5 0 1 1-2.4-6" ${st(c, 2.1)}/><path d="M18.2 2.5v4.5h-4.5" ${st(c, 2.1)}/>`,
+  plus: c => `<path d="M12 4.5v15M4.5 12h15" ${st(c, 2.2)}/>`,
+  minusCircle: c => `<circle cx="12" cy="12" r="9" ${st(c, 1.6)}/><path d="M7.5 12h9" ${st(c, 1.6)}/>`,
+  gear: c => `<circle cx="12" cy="12" r="3.2" ${st(c, 1.6)}/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8" ${st(c, 1.6)}/><circle cx="12" cy="12" r="6.6" ${st(c, 1.6)}/>`,
+  book: c => `<path d="M12 6.5C9.8 5 6.8 4.6 3.5 5v13.5c3.3-.4 6.3 0 8.5 1.5 2.2-1.5 5.2-1.9 8.5-1.5V5c-3.3-.4-6.3 0-8.5 1.5zM12 6.5V20" ${st(c, 1.7)}/>`,
+  clock: c => `<circle cx="12" cy="12" r="9" ${st(c, 1.7)}/><path d="M12 7v5.2l3.4 2" ${st(c, 1.7)}/>`,
+  cpu: c => `<rect x="6" y="6" width="12" height="12" rx="2" ${st(c, 1.6)}/><rect x="9.5" y="9.5" width="5" height="5" rx="1" ${st(c, 1.4)}/><path d="M9 2.5V6M12 2.5V6M15 2.5V6M9 18v3.5M12 18v3.5M15 18v3.5M2.5 9H6M2.5 12H6M2.5 15H6M18 9h3.5M18 12h3.5M18 15h3.5" ${st(c, 1.4)}/>`,
+  arrowUp: c => `<path d="M12 19V5.5M6 11.5l6-6 6 6" ${st(c, 2.4)}/>`,
+  chevRight: c => `<path d="M9 5l7 7-7 7" ${st(c, 2.4)}/>`,
+  arrowRight: c => `<path d="M4.5 12h14M13 6.5l5.5 5.5-5.5 5.5" ${st(c, 2)}/>`,
+};
+const brandMark = `<rect x="4" y="24" width="7" height="16" rx="3.5"/><rect x="15" y="12" width="7" height="40" rx="3.5"/><rect x="26" y="19" width="7" height="26" rx="3.5"/><path d="M30 6L34 6A26 26 0 0 1 34 58L30 58A4 4 0 0 1 30 50L34 50A18 18 0 0 0 34 14L30 14A4 4 0 0 1 30 6Z"/>`;
+const brandIcon = s => `<div style="width:${s}px;height:${s}px;border-radius:${s * .25}px;flex:none;display:flex;align-items:center;justify-content:center;background:linear-gradient(#262626,#0d0d0d);box-shadow:inset 0 0 0 .75px rgba(255,255,255,.22),0 2px 5px rgba(0,0,0,.36)"><svg width="${s * .56}" height="${s * .56}" viewBox="0 0 64 64" fill="#fff">${brandMark}</svg></div>`;
+
+const lights = `<div class="lights"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i></div>`;
+const win = (x, y, w, h, title, body, extra = "") =>
+  `<div class="win" style="left:${x}px;top:${y}px;width:${w}px;height:${h}px;${extra}"><div class="tb">${lights}${title}</div>${body}</div>`;
+const editor = (body, y = 34, h = 290) => win(150, y, 500, h, "Untitled", `<div class="doc">${body}</div>`);
+
+function wave(w, t, amp, prompt) {
+  const m = 18, N = 44, A = 1.2 + amp * 10;
+  const layers = [[1, 0, "#dce9ff", 1], [1.7, 1.9, prompt ? "#c7adff" : "#b9c5ff", .85], [2.6, 3.7, "#e2bdf6", .62]];
+  let shapes = "";
+  for (const [f, ph, col, a] of layers) {
+    let top = "", bot = "";
+    for (let i = 0; i <= N; i++) {
+      const u = i / N, x = (u * w).toFixed(1), env = Math.pow(Math.sin(Math.PI * u), 1.8);
+      const s1 = .55 + .45 * Math.sin(2 * Math.PI * f * u * 1.3 + t * 2.6 * f + ph);
+      const s2 = .55 + .45 * Math.sin(2 * Math.PI * f * u * 1.1 - t * 2.1 * f + ph + 1.3);
+      top += `${i ? "L" : "M"}${x} ${(m - A * a * env * s1).toFixed(2)}`;
+      bot = `L${x} ${(m + A * a * env * s2).toFixed(2)}` + bot;
+    }
+    shapes += `<path d="${top}${bot}Z" fill="${col}" fill-opacity=".08" stroke="${col}" stroke-opacity=".9" stroke-width="1"/>`;
+  }
+  const core = `<path d="M0 18H${w}" stroke="url(#wcore)" stroke-width="1.2"/>`;
+  return `<svg width="${w}" height="36" viewBox="0 0 ${w} 36"><defs>
+    <linearGradient id="wcore"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <filter id="wblur" x="-10%" y="-50%" width="120%" height="200%"><feGaussianBlur stdDeviation="1.8"/></filter></defs>
+    <g filter="url(#wblur)" opacity=".75">${shapes}${core}</g>${shapes}${core}</svg>`;
+}
+
+const pb = (inner, id = "", cls = "") => `<div class="pb ${cls}"${id ? ` id="${id}"` : ""}>${inner}</div>`;
+const white = a => `rgba(255,255,255,${a})`;
+function pill(o) {
+  const w = o.w, h = o.h || 44, left = Math.round((W - w) / 2), top = H - 24 - h;
+  const op = o.opacity ?? 1, sc = o.scale ?? 1;
+  let inner = "";
+  if (o.state === "listening") {
+    const btns = o.buttons || [];
+    const trail = btns.map(b => {
+      if (b === "mute") return pb(svg(o.muted ? ic.micSlash(C.orange, "#2b2112") : ic.mic(white(.84)), 12), "mute", o.muted ? "tint" : "");
+      if (b === "chevron") return pb(svg((o.expanded ? ic.down : ic.up)(white(.84)), 10.5), "chev");
+      if (b === "prompt") return pb(svg(ic.sparkles(o.promptOn ? "#000" : C.prompt), 12), "prompt", o.promptOn ? "solid" : "");
+      return "";
+    }).join("");
+    const trailW = btns.length ? btns.length * 26 + (btns.length - 1) * 5 + 9 : 0;
+    const waveW = o.label ? 68 : Math.round(w - 18 - 2 - 26 - 9 - trailW - 8 - 28);
+    const center = o.muted
+      ? `<div style="flex:1;display:flex;align-items:center;gap:5px;color:${C.orange}">${svg(ic.micSlash(C.orange, "#141416"), 12)}<span>Muted</span></div>`
+      : `${wave(waveW, o.t, o.amp, o.promptOn)}${o.label ? `<span style="flex:1;color:${white(.88)}">${o.label}</span>` : ""}`;
+    inner = `<div class="bar">${pb('<div class="sq"></div>', "stop", "elev")}<div class="ctr">${center}<span class="tm">${clock(o.secs)}</span></div>${btns.length ? `<div class="trail">${trail}</div>` : ""}</div>`;
+    if (h > 60) {
+      const text = o.transcript ? o.transcript : `<span style="color:${white(.55)}">${o.promptOn ? "Listening for prompt…" : "Listening…"}</span>`;
+      inner += `<div class="drawer"><div class="hair"></div><div class="tx">${text}</div></div>`;
+    }
+  } else if (o.state === "transcribing") {
+    inner = `<div class="bar"><div class="si">${svg(ic.bars(C.proc), 13)}</div><div class="ctr" style="justify-content:center">Transcribing…</div><div class="si"></div></div>`;
+  } else if (o.state === "enhancing") {
+    const pulse = .55 + .45 * Math.cos(o.t * 5);
+    inner = `<div class="bar"><div class="si" style="opacity:${pulse}">${svg(ic.sparkles(C.prompt), 13)}</div><div class="ctr">Enhancing with Codex…</div>${pb(svg(ic.x(white(.88)), 10.5), "cancel")}</div>`;
+  } else if (o.state === "completed") {
+    inner = `<div class="bar">${pb(svg(ic.mic(white(.9)), 12), "rec")}<div class="ctr" style="gap:5px;color:${C.green};justify-content:${o.undo ? "flex-start" : "center"}">${svg(ic.check(C.green), 12.5)}<span style="font-weight:600">Pasted</span></div><div class="trail">${o.undo ? pb(svg(ic.undo(white(.92)), 10.5) + "<span>Undo</span>", "undo", "wide") : ""}${pb(svg(ic.copy(white(.88)), 12), "copy")}</div></div>`;
+  } else if (o.state === "review") {
+    inner = review(o.review);
+  }
+  return `<div class="glow" style="left:${left + 30}px;top:${top + h - 12}px;width:${w - 60}px;opacity:${op * .9}"></div>
+    <div class="pill ${o.state === "listening" && !o.muted ? "live" : ""}" style="left:${left}px;top:${top}px;width:${w}px;height:${h}px;opacity:${op};transform:scale(${sc})">${inner}</div>`;
+}
+
+function review(r) {
+  const left = r.draft
+    ? (r.selection ? `<div class="subtle" id="speak">${svg(ic.mic("#fff"), 14)}Speak edit</div>` : `<div class="subtle">Cancel</div>`)
+    : `<div class="subtle" id="retry">${svg(ic.retry("#fff"), 14)}Retry</div>`;
+  const action = r.draft ? (r.selection ? "Enhance" : "Enhance with Codex") : (r.selection ? "Replace" : "Insert");
+  return `<div class="rv">
+    <div class="rh">${svg(ic.sparkles(C.prompt), 14)}<span style="font-weight:600">${r.title}</span><span class="badge">Codex</span><span class="badge">Code</span><span style="flex:1"></span><div class="rx">${svg(ic.x("#fff"), 14)}</div></div>
+    ${r.tabs ? `<div class="tabs"><div class="tab ${r.original ? "" : "on"}" id="tabEnh">Enhanced</div><div class="tab ${r.original ? "on" : ""}" id="tabOrig">Original</div></div>` : ""}
+    <div class="rt">${r.text}</div>
+    <div class="rdiv"></div>
+    <div class="rf">${left}<span style="flex:1"></span>${r.draft ? "" : `<div class="subtle">Copy</div>`}<div class="primary" id="primary">${action}<span style="opacity:.65">↵</span></div></div>
+  </div>`;
+}
+
+function keycaps(t, labels, show, hide, presses) {
+  const op = fadeIO(t, show, hide, .15, .2);
+  if (op <= 0) return "";
+  const down = presses.some(p => within(t, p, p + .16));
+  return `<div class="keys" style="opacity:${op}">${labels.map(l => `<div class="kc ${down ? "down" : ""}">${l}</div>`).join('<span class="plus">+</span>')}</div>`;
+}
+function say(html, op, y = H - 24 - 44 - 56) {
+  if (op <= 0) return "";
+  return `<div class="say" style="top:${y}px;opacity:${op}">${svg(ic.bars(white(.7)), 14)}<span class="who">You say</span><span>“${html}”</span></div>`;
+}
+function sayWords(s, t, a, b, from = Infinity) {
+  const shown = words(s, t, a, b).split(" ").filter(Boolean);
+  return shown.map((w, i) => i >= from ? `<span class="hl">${w}</span>` : w).join(" ");
+}
+
+const lastPos = {};
+function locate(target) {
+  if (typeof target === "function") return target();
+  if (Array.isArray(target)) return target;
+  const el = document.querySelector("#stage " + target);
+  if (el) {
+    const r = el.getBoundingClientRect();
+    lastPos[target] = [r.left + r.width / 2, r.top + r.height / 2];
+  }
+  return lastPos[target] || [W / 2, H / 2];
+}
+const near = (sel, dx, dy) => () => { const [x, y] = locate(sel); return [x + dx, y + dy]; };
+function cursor(t, c) {
+  const op = c.show ? fadeIO(t, c.show[0], c.show[1], .2, .2) : 1;
+  if (op <= 0) return "";
+  const ks = c.keys;
+  let x, y;
+  if (t <= ks[0][0]) [x, y] = locate(ks[0][1]);
+  else if (t >= ks[ks.length - 1][0]) [x, y] = locate(ks[ks.length - 1][1]);
+  else {
+    const i = ks.findIndex((k, j) => t >= k[0] && t < ks[j + 1][0]);
+    const e = ep(t, ks[i][0], ks[i + 1][0]);
+    const a = locate(ks[i][1]), b = locate(ks[i + 1][1]);
+    x = lerp(a[0], b[0], e); y = lerp(a[1], b[1], e);
+  }
+  const clicks = c.clicks || [];
+  const pressed = clicks.some(k => within(t, k, k + .16));
+  const hit = document.elementFromPoint(x, y)?.closest(".pb,.primary,.tab,.subtle,.obtn,.addrule");
+  if (hit) hit.classList.add(pressed ? "press" : "hot");
+  let ripple = "";
+  for (const k of clicks) {
+    if (!within(t, k, k + .4)) continue;
+    const p = prog(t, k, k + .4), r = lerp(5, 20, p);
+    ripple += `<div class="ripple" style="left:${x - r}px;top:${y - r}px;width:${2 * r}px;height:${2 * r}px;opacity:${(1 - p) * .8 * op}"></div>`;
+  }
+  return ripple + `<svg class="ptr" width="22" height="28" viewBox="0 0 22 28" style="left:${x - 2}px;top:${y - 2}px;opacity:${op};transform:scale(${pressed ? .88 : 1})"><path d="M2 2L2 21L6.8 16.6L10 24.2L13.3 22.8L10.1 15.4L16.6 15.1Z" fill="#000" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
+}
+
+function dictationPill(t, s) {
+  if (t < s.start) return "";
+  if (t < s.stop) {
+    const a = ep(t, s.start, s.start + .22);
+    return pill({ state: "listening", t, secs: t - s.start, amp: level(t, s.talk || []), opacity: a, scale: lerp(.94, 1, a), ...s });
+  }
+  if (t < s.stop + .35) return pill({ state: "transcribing", w: 204 });
+  return pill({ state: "completed", w: 268, undo: s.undo ?? true });
+}
+
+const S = {};
+
+S.dictate = t => {
+  const s1 = "Pick up the prints from the studio on Friday.", s2 = "Then send the final layout to the team.";
+  let text = chars(s1, t, 3.15, 3.45);
+  if (t >= 5.65) text += " " + chars(s2, t, 5.65, 5.95);
+  const spoken = words(s1, t, .9, 3.0) + (t >= 3.5 ? " " + words(s2, t, 3.5, 5.4) : "");
+  return {
+    html: editor(text + caret(t), 30, 286)
+      + dictationPill(t, { start: .45, stop: 6.15, w: 392, h: 162, expanded: true, label: "Live transcript", transcript: spoken,
+          buttons: ["mute", "chevron", "prompt"], talk: [[.9, 3.0], [3.5, 5.4]] })
+      + keycaps(t, ["Right ⌥"], .15, .95, [.3]) + keycaps(t, ["Right ⌥"], 5.85, 6.7, [6.0]),
+  };
+};
+
+S.corrections = t => {
+  const p1 = "Let's meet on Tuesday.", p3 = "Let's meet on Thursday at ten, actually make it eleven.", fin = "Let's meet on Thursday at";
+  let text = "";
+  if (t >= 2.3 && t < 3.75) text = chars(p1, t, 2.3, 2.55);
+  else if (t >= 3.75 && t < 4.1) text = `<span class="mark-del">${p1}</span>`;
+  else if (t >= 6.9) {
+    const typed = chars(fin + " eleven.", t, 6.9, 7.2);
+    const g = 1 - ep(t, 7.6, 8.2);
+    text = typed.length > fin.length ? `${fin} <span class="mark-new" style="background:rgba(48,209,88,${.35 * g})">${typed.slice(fin.length + 1)}</span>` : typed;
+  }
+  let phrase = "";
+  if (t < 2.65) phrase = sayWords(p1, t, .8, 2.0);
+  else if (t < 4.25) phrase = sayWords("Scratch that.", t, 2.8, 3.3, 0);
+  else phrase = sayWords(p3, t, 4.4, 6.6, 6);
+  const sayOp = fadeIO(t, .7, 7.45) * (phrase ? 1 : 0);
+  return {
+    html: editor(text + caret(t), 34, 300)
+      + say(phrase, sayOp)
+      + dictationPill(t, { start: .4, stop: 7.4, w: 392, buttons: ["mute", "chevron", "prompt"], talk: [[.8, 2.0], [2.8, 3.3], [4.4, 6.6]] })
+      + keycaps(t, ["Right ⌥"], .1, .9, [.25]) + keycaps(t, ["Right ⌥"], 7.1, 7.9, [7.25]),
+  };
+};
+
+S.pill = t => {
+  const sentence = "Water the plants and lock the back door before the trip.";
+  const muted = within(t, 1.15, 2.25), stop = 5.35, undoAt = 6.5;
+  const h = lerp(44, 162, ep(t, 3.1, 3.35));
+  let p = "";
+  if (t < stop) {
+    const a = ep(t, .2, .42);
+    p = pill({ state: "listening", w: 392, h, expanded: t >= 3.1, label: t >= 3.1 ? "Live transcript" : "", muted, t, secs: t - .2, amp: muted ? 0 : level(t, [[3.25, 5.0]]),
+      transcript: words(sentence, t, 3.25, 5.0), buttons: ["mute", "chevron", "prompt"], opacity: a, scale: lerp(.94, 1, a) });
+  } else if (t < stop + .3) p = pill({ state: "transcribing", w: 204 });
+  else p = pill({ state: "completed", w: 268, undo: t < undoAt });
+  const pasted = t >= stop + .32 && t < undoAt + .05;
+  return {
+    html: editor((pasted ? sentence : "") + caret(t), 34, 270) + p,
+    cur: {
+      keys: [[0, [610, 300]], [.35, [610, 300]], [.95, "#mute"], [2.45, "#mute"], [2.85, "#chev"], [4.6, "#chev"], [5.15, "#stop"],
+             [5.75, "#stop"], [6.25, "#undo"], [6.9, "#undo"], [7.35, [560, 470]]],
+      clicks: [1.15, 2.25, 3.05, stop, undoAt],
+    },
+  };
+};
+
+S.prompt = t => {
+  const draft = "um so make the search bar clear when I press escape instead of closing the window";
+  const clean = "Update the search bar so pressing Escape clears the active search query without closing the window.";
+  const stop = 4.05, reviewAt = 5.05, insertAt = 7.55;
+  const inserted = t >= insertAt + .05;
+  const chat = win(120, 16, 560, 218, "Assistant",
+    `<div class="msg"><div class="avatar">A</div><div class="bubble">Hi! What should we work on today?</div></div>
+     <div class="input">${inserted ? clean : '<span class="ph">Message Assistant</span>'}${t < insertAt ? "" : caret(t)}<div class="send ${inserted ? "ready" : ""}">${svg(ic.arrowUp(inserted ? "#000" : white(.5)), 13)}</div></div>`);
+  let p = "";
+  if (t >= .45 && t < stop) {
+    const a = ep(t, .45, .67);
+    p = pill({ state: "listening", w: 392, h: 162, expanded: true, label: "Enhance draft", promptOn: true, t, secs: t - .45,
+      amp: level(t, [[.9, 3.6]]), transcript: words(draft, t, .9, 3.6), buttons: ["mute", "chevron", "prompt"], opacity: a, scale: lerp(.94, 1, a) });
+  } else if (t >= stop && t < reviewAt) p = pill({ state: "enhancing", w: 272, t });
+  else if (t >= reviewAt && t < insertAt + .05) {
+    const original = within(t, 6.05, 6.85);
+    const a = ep(t, reviewAt, reviewAt + .2);
+    p = pill({ state: "review", w: 392, h: 248, opacity: a, scale: lerp(.97, 1, a),
+      review: { title: "Prompt", tabs: true, original, text: original ? draft : clean } });
+  } else if (t >= insertAt + .05) p = pill({ state: "completed", w: 268 });
+  return {
+    html: chat + p + keycaps(t, ["Right ⌥", "Right ⌘"], .15, .95, [.3]) + keycaps(t, ["Right ⌥", "Right ⌘"], 3.75, 4.6, [3.9]),
+    cur: {
+      show: [5.25, 99],
+      keys: [[5.25, [600, 300]], [5.85, "#tabOrig"], [6.4, "#tabOrig"], [6.75, "#tabEnh"], [7.0, "#tabEnh"], [7.4, near("#primary", 14, 6)], [8, near("#primary", 14, 6)], [8.5, [610, 470]]],
+      clicks: [6.05, 6.85, insertAt],
+    },
+  };
+};
+
+S.edit = t => {
+  const before = "The studio is closed on Monday. All sessions need to move to another day. Contact the front desk with questions.";
+  const after = "Quick heads-up: the studio is closed on Monday. Could you move your session to another day? The front desk is happy to help with any questions.";
+  const replaceAt = 6.6, replaced = t >= replaceAt + .05;
+  const selLen = replaced ? 0 : Math.round(ep(t, .25, 1.0) * before.length);
+  const body = replaced
+    ? `<span style="background:rgba(48,209,88,${.28 * (1 - ep(t, 7.3, 8.0))});border-radius:3px">${after}</span>`
+    : `<span class="sel" id="selStart">${before.slice(0, selLen)}</span>${before.slice(selLen)}`;
+  const mail = win(110, 16, 580, 226, "New Message",
+    `<div class="mrow"><span class="k">To:</span>Studio team</div><div class="mrow"><span class="k">Subject:</span>Closed on Monday</div>
+     <div class="mbody"><span id="para">${body}</span><br><br>Thanks</div>`);
+  let p = "";
+  if (within(t, 1.45, 2.62)) {
+    const a = ep(t, 1.45, 1.65);
+    p = pill({ state: "review", w: 392, h: 248, opacity: a, scale: lerp(.97, 1, a), review: { title: "Selected text", draft: true, selection: true, text: before } });
+  } else if (within(t, 2.62, 4.55)) {
+    const a = ep(t, 2.62, 2.82);
+    p = pill({ state: "listening", w: 368, label: "Speak your edit", t, secs: t - 2.62, amp: level(t, [[2.95, 3.9]]), opacity: a, scale: lerp(.94, 1, a) });
+  } else if (within(t, 4.55, 5.45)) p = pill({ state: "enhancing", w: 272, t });
+  else if (within(t, 5.45, replaceAt + .05)) {
+    const a = ep(t, 5.45, 5.65);
+    p = pill({ state: "review", w: 392, h: 248, opacity: a, scale: lerp(.97, 1, a), review: { title: "Selected text", tabs: true, selection: true, text: after } });
+  } else if (replaced) p = pill({ state: "completed", w: 268 });
+  const paraEnd = () => { const r = [...document.getElementById("para").getClientRects()]; const l = r[r.length - 1]; return [l.right - 4, l.top + l.height / 2]; };
+  const paraStart = () => { const r = document.getElementById("para").getClientRects()[0]; return [r.left + 1, r.top + r.height / 2]; };
+  return {
+    html: mail + say(sayWords("make this friendlier", t, 2.95, 3.9), fadeIO(t, 2.85, 4.6)) + p
+      + keycaps(t, ["Right ⌥", "Right ⌘"], 1.1, 1.9, [1.3]) + keycaps(t, ["Right ⌥"], 4.15, 4.95, [4.4]),
+    cur: {
+      keys: [[0, paraStart], [.25, paraStart], [1.0, paraEnd], [1.8, paraEnd], [2.3, "#speak"], [2.7, "#speak"], [3.2, [560, 300]],
+             [5.7, [560, 300]], [6.35, near("#primary", 16, 6)], [6.9, near("#primary", 16, 6)], [7.4, [600, 470]]],
+      clicks: [2.5, replaceAt],
+    },
+  };
+};
+
+function settings(t, rows, focus) {
+  const nav = [["General", ic.gear], ["Voice & shortcuts", ic.micLine], ["Streaming", ic.bars], ["AI enhance", ic.sparkLine],
+               ["Dictionary", ic.book], ["History", ic.clock], ["Local engine", ic.cpu]]
+    .map(([n, f]) => `<div class="nav ${n === "Dictionary" ? "on" : ""}">${svg(f(n === "Dictionary" ? "#fff" : white(.74)), 13.5)}${n}${n === "History" ? '<span class="badge2">12</span>' : ""}</div>`).join("");
+  const field = (id, value, placeholder) => `<div class="field ${focus === id ? "focus" : ""}" id="${id}" style="flex:1">${value || focus === id ? value : `<span class="ph">${placeholder}</span>`}${focus === id ? caret(t) : ""}</div>`;
+  const ruleRows = rows.map((r, i) =>
+    `<div class="row ${i < rows.length - 1 ? "div" : ""}" style="gap:8px">${field(r.id + "h", r.heard, "Heard as")}<span style="color:${white(.42)}">${svg(ic.arrowRight(white(.42)), 12)}</span>${field(r.id + "s", r.spelling, "Preferred spelling")}${svg(ic.micLine(white(.78)), 14)}${svg(ic.minusCircle(white(.55)), 14)}</div>`).join("");
+  return `<div class="sw" style="left:80px;top:25px;transform:scale(.94)">${lights}
+    <div class="side"><div class="brand">${brandIcon(28)}Dictate</div>${nav}</div>
+    <div class="pane"><div class="ph1">Dictionary</div>
+      <div class="sh">Learning &amp; formatting</div>
+      <div class="grp">
+        <div class="row div"><div><div>Learn corrections</div><div class="detail">Promotes repeated edits within 30s into local rules.</div></div><div class="sw-t"><i></i></div></div>
+        <div class="row div">Spoken formatting<div class="sw-t on"><i></i></div></div>
+        <div class="row" style="flex-direction:column;align-items:stretch;gap:6px"><div style="display:flex;align-items:center">Command prefix<div class="field" style="margin-left:auto;width:120px">literal</div></div>
+          <div style="display:flex;align-items:center;gap:4px;font-size:11px;color:${white(.75)}">${svg(ic.chevRight(white(.75)), 9)}Available spoken commands</div></div>
+      </div>
+      <div class="sh" style="margin-top:6px">Custom rules &amp; snippets<div class="addrule" id="addRule">${svg(ic.plus("#fff"), 10)}Add rule</div></div>
+      <div class="grp">${ruleRows}</div>
+    </div></div>`;
+}
+
+S.dictionary = t => {
+  const swap = ep(t, 4.4, 4.8);
+  let html = "";
+  if (swap < 1) {
+    const rows = [{ id: "r1", heard: "para keet", spelling: "Parakeet" }];
+    if (t >= 1.05) rows.push({ id: "r2", heard: chars("swift UI", t, 1.65, 2.35), spelling: chars("SwiftUI", t, 3.0, 3.55) });
+    const focus = within(t, 1.5, 2.8) ? "r2h" : t >= 2.8 ? "r2s" : "";
+    html += `<div class="layer" style="opacity:${1 - swap}">${settings(t, rows, focus)}</div>`;
+  }
+  if (swap > 0) {
+    const fin = "Build the settings screen in";
+    const typed = chars(fin + " SwiftUI.", t, 7.1, 7.35);
+    const g = 1 - ep(t, 7.9, 8.6);
+    const text = typed.length > fin.length ? `${fin} <span style="border-radius:3px;background:rgba(48,209,88,${.35 * g})">${typed.slice(fin.length + 1)}</span>` : typed;
+    html += `<div class="layer" style="opacity:${swap}">${editor(text + caret(t), 34, 300)}
+      ${say(sayWords("Build the settings screen in swift UI.", t, 5.5, 6.9, 5), fadeIO(t, 5.4, 7.6))}
+      ${dictationPill(t, { start: 5.15, stop: 7.65, w: 392, buttons: ["mute", "chevron", "prompt"], talk: [[5.5, 6.9]] })}
+      ${keycaps(t, ["Right ⌥"], 4.9, 5.65, [5.05])}${keycaps(t, ["Right ⌥"], 7.35, 8.1, [7.5])}</div>`;
+  }
+  return {
+    html,
+    cur: {
+      show: [0, 4.45],
+      keys: [[0, [330, 330]], [.15, [330, 330]], [.8, "#addRule"], [1.05, "#addRule"], [1.4, "#r2h"], [2.45, "#r2h"], [2.75, "#r2s"], [3.6, "#r2s"], [4.2, [660, 450]]],
+      clicks: [1.0, 1.5, 2.8],
+    },
+  };
+};
+
+S.setup = t => {
+  const steps = ["Welcome", "Microphone", "Accessibility", "Voice model", "Try it", "Done"];
+  const starts = [0, .95, 2.25, 3.6, 5.6, 7.7];
+  const cur = starts.filter(s => t >= s).length - 1;
+  const progress = lerp(.22, 1, prog(t, 0, 5.0)), ready = progress >= 1;
+  const doneAt = [.95, 1.55, 2.95, 5.0, 7.1, Infinity];
+  const done = i => t >= doneAt[i];
+  const mark = i => {
+    if (done(i)) return `<div style="width:18px;height:18px">${svg(ic.check(C.green, "#000"), 18)}</div>`;
+    if (i === 3) return `<svg width="18" height="18" viewBox="0 0 18 18" style="transform:rotate(${(t / .9) * 360}deg)"><circle cx="9" cy="9" r="7.5" fill="none" stroke="${C.proc}" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="${47.1 * .72} 99"/></svg>`;
+    return `<div style="width:18px;height:18px;border-radius:9px;box-shadow:inset 0 0 0 1.5px ${white(.3)}"></div>`;
+  };
+  const rail = steps.map((s, i) => `<div class="step ${i === cur ? "cur" : ""} ${i > cur ? "locked" : ""}">${mark(i)}${s}</div>`).join("");
+  const mb = n => Math.round(464 * n);
+  const pct = n => `${Math.floor(n * 100)}%`;
+  const meter = ready ? `<div>Voice model ready</div>`
+    : `<div>Voice model</div><div style="display:flex">${mb(progress)} of 464 MB<span style="margin-left:auto">${pct(progress)}</span></div><div class="track" style="height:5px;margin-top:1px"><i style="width:${progress * 100}%"></i></div>`;
+  const key = "<b>Right ⌥</b>";
+  let title, content, button, enabled = true;
+  if (cur === 0) {
+    title = "Talk instead of type.";
+    content = `<div>Press ${key}, speak, and your words appear in whatever app you’re using. Everything runs on this Mac. No account, no cloud.</div><div>The voice model has started downloading in the background, so setup takes about a minute.</div>`;
+    button = "Get started";
+  } else if (cur === 1) {
+    title = "Let Dictate hear you.";
+    content = done(1) ? "<div>Dictate can hear you. Audio is processed on this Mac and never sent anywhere.</div>" : "<div>macOS will ask for microphone access. Audio is processed on this Mac and never sent anywhere.</div>";
+    button = done(1) ? "Continue" : "Allow microphone";
+  } else if (cur === 2) {
+    title = "Let Dictate type for you.";
+    content = `<div>Accessibility lets Dictate put text into the field you’re typing in. Without it, Dictate can only copy text to your clipboard.</div><div>${done(2) ? "Dictate is switched on." : "This page ticks off on its own once you switch Dictate on."}</div>`;
+    button = done(2) ? "Continue" : "Open Accessibility settings";
+  } else if (cur === 3) {
+    title = ready ? "The voice model is ready." : "Getting the voice model.";
+    const left = Math.max(1, Math.round((1 - progress) * 90));
+    content = ready ? "<div>NVIDIA Parakeet is ready. It runs on your Mac’s Neural Engine.</div>"
+      : `<div style="display:flex;flex-direction:column;gap:8px"><div>NVIDIA Parakeet downloads once, then works offline.</div>
+         <div style="display:flex;color:#fff;padding-top:8px;font-variant-numeric:tabular-nums">${mb(progress)} of 464 MB<span style="margin-left:auto">${pct(progress)} · about ${left} s left</span></div>
+         <div class="track" style="height:8px"><i style="width:${progress * 100}%"></i></div></div>`;
+    button = "Continue"; enabled = ready;
+  } else if (cur === 4) {
+    title = "Try it.";
+    const line = "This is my first dictation, and it never left my Mac.";
+    const listening = within(t, 5.95, 7.1), tried = done(4);
+    const text = tried ? line : listening ? words(line, t, 6.05, 6.85) : "";
+    const field = text || listening
+      ? `${text}${listening ? `<span class="caret" style="background:${C.proc};height:16px"></span>` : ""}`
+      : `<span style="color:${white(.35)}">Press Right ⌥ and say something…</span>`;
+    const ring = tried ? `box-shadow:inset 0 0 0 1px ${white(.14)}` : `box-shadow:inset 0 0 0 1px rgba(97,189,255,.6),0 0 0 3px rgba(97,189,255,.15)`;
+    content = `<div style="display:flex;flex-direction:column;gap:8px"><div>Press ${key}, read this out loud, then press it again:</div>
+      <div style="color:#fff;font-style:italic">“${line}”</div><div class="practice" style="margin-top:6px;${ring}">${field}</div></div>`;
+    button = tried ? "Nice. Continue" : "Waiting for you"; enabled = tried;
+  } else {
+    title = "You’re set.";
+    const row = (k, d) => `<div class="cap">${k}</div><div style="color:${white(.85)}">${d}</div>`;
+    content = `<div>Dictate lives in the menu bar. A few things worth knowing:</div>
+      <div class="cheat">${row("Right ⌥", "Press to talk, press again to finish")}${row("Right ⌥ + Right ⌘", "Turn what you say into an AI prompt")}${row("Right ⌥ + ⌫", "Undo the last paste")}${row("“scratch that”", "Remove the last sentence")}</div>
+      <div style="font-size:12px">Right-click the menu bar icon to open this guide again.</div>`;
+    button = "Start dictating";
+  }
+  const stepLabel = cur >= 1 && cur <= 4 ? `Step ${cur} of 4` : "";
+  const ob = `<div class="ob" style="left:94px;top:20px;transform:scale(.9);transform-origin:0 0">${lights}
+    <div class="rail"><div class="brand">${brandIcon(24)}Dictate</div>${rail}<div class="meter">${meter}</div></div>
+    <div class="obp"><h1>${title}</h1><div class="obc">${content}</div><div class="obf">${stepLabel}<div class="obtn ${enabled ? "" : "off"}" id="obtn">${button}</div></div></div></div>`;
+  return {
+    html: ob + keycaps(t, ["Right ⌥"], 5.7, 6.35, [5.85]) + keycaps(t, ["Right ⌥"], 6.8, 7.45, [6.95]),
+    cur: { keys: [[0, [470, 330]], [.55, near("#obtn", 24, 9)], [8.0, near("#obtn", 24, 9)], [8.6, [520, 330]]], clicks: [.8, 1.4, 2.1, 2.6, 3.45, 5.45, 7.55] },
+  };
+};
+
+window.render = (name, t) => {
+  const scene = window.scenes[name];
+  if (!scene || !S[name]) throw new Error(`unknown scene ${name}`);
+  const stage = document.getElementById("stage");
+  stage.style.width = scene.width + "px";
+  stage.style.height = scene.height + "px";
+  const r = S[name](t);
+  stage.innerHTML = `<div class="desk"></div>${r.html}`;
+  if (r.cur) stage.insertAdjacentHTML("beforeend", cursor(t, r.cur));
+};
+</script>
+</body>
+</html>
