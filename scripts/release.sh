@@ -10,6 +10,12 @@ if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
     exit 1
 fi
 
+NOTES="$(awk -v heading="## ${VERSION}" '$0 == heading { found = 1; next } /^## / { found = 0 } found' CHANGELOG.md)"
+if [[ -z "${NOTES//[[:space:]]/}" ]]; then
+    echo "Add a '## ${VERSION}' section to CHANGELOG.md first." >&2
+    exit 1
+fi
+
 VERSION="${VERSION}" scripts/build_app.sh
 
 OUT=".build/release-artifacts/v${VERSION}"
@@ -33,4 +39,4 @@ fi
 git tag "v${VERSION}"
 git push origin "v${VERSION}"
 gh release create "v${VERSION}" "${OUT}/Dictate-${VERSION}.dmg" "${OUT}/Dictate-${VERSION}.zip" "${OUT}/appcast.xml" \
-    --title "Dictate ${VERSION}" --generate-notes
+    --title "Dictate ${VERSION}" --notes "${NOTES}"
