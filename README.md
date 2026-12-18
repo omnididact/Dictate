@@ -1,6 +1,19 @@
-# Dictate
+<div align="center">
+  <img src="Assets/Dictate.png" alt="Dictate app icon" width="128" height="128" />
+  <h1>Dictate</h1>
+  <p>Private, on-device dictation for macOS. Press a key, talk, and your words appear in any app.</p>
 
-Private, on-device dictation for macOS. Press a key, talk, and your words appear in any app.
+  <a href="https://github.com/omnididact/Dictate/releases/latest"><img src="https://img.shields.io/github/v/release/omnididact/Dictate" alt="Latest release" /></a>
+  <img src="https://img.shields.io/badge/macOS-15%2B%20%C2%B7%20Apple%20silicon-black?logo=apple" alt="macOS 15 or later on Apple silicon" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT License" /></a>
+  <a href="https://github.com/omnididact/Dictate/actions/workflows/ci.yml"><img src="https://github.com/omnididact/Dictate/actions/workflows/ci.yml/badge.svg" alt="CI status" /></a>
+
+  <p>
+    <a href="https://github.com/omnididact/Dictate/releases/latest">Download</a> ·
+    <a href="docs/TUTORIAL.md">Tutorial</a> ·
+    <a href="CHANGELOG.md">Changelog</a>
+  </p>
+</div>
 
 ![Dictate typing two spoken sentences into a text editor](docs/media/dictate.gif)
 
@@ -87,6 +100,13 @@ open Dictate.app
 - [Architecture](docs/ARCHITECTURE.md) follows audio from the microphone to the text field.
 - [Glossary](docs/GLOSSARY.md) defines each feature in detail.
 - [Changelog](CHANGELOG.md) lists the changes in each release.
+
+## Acknowledgments
+
+- [NVIDIA Parakeet TDT 0.6B v2](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v2) does the speech recognition.
+- [FluidInference](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v2-coreml) converted the model to Core ML.
+- [libfvad](https://github.com/dpirch/libfvad) detects when you are speaking.
+- [Sparkle](https://sparkle-project.org) delivers updates.
 
 ## License
 
