@@ -348,7 +348,7 @@ final class AppState {
         self.autoHidePillWhenIdle = defaults.object(forKey: Keys.autoHidePill) as? Bool ?? false
         self.livePreviewEnabled = defaults.object(forKey: Keys.livePreviewEnabled) as? Bool ?? true
         let savedUnload = defaults.object(forKey: Keys.idleUnloadSeconds) as? Int
-        self.idleUnloadOption = savedUnload.flatMap(IdleUnloadOption.init(rawValue:)) ?? .thirtyMinutes
+        self.idleUnloadOption = savedUnload.flatMap(IdleUnloadOption.init(rawValue:)) ?? .never
         self.selectedInputUID = defaults.string(forKey: Keys.selectedInputUID)
         let savedCalibratedDB = defaults.object(forKey: Keys.calibratedVoiceDB) as? Double
         self.calibratedVoiceDB = savedCalibratedDB

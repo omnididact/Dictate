@@ -82,7 +82,7 @@ struct AudioAndSessionTests {
     @Test func idleUnloadOffersLongerTimeouts() {
         #expect(IdleUnloadOption.thirtyMinutes.duration == .seconds(1800))
         #expect(IdleUnloadOption.oneHour.label == "1 hour")
-        #expect(DictationSession.defaultIdleUnloadDelay == .seconds(1800))
+        #expect(DictationSession.defaultIdleUnloadDelay == nil)
     }
 
     // MARK: Session

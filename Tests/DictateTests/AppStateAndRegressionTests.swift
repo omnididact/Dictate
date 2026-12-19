@@ -379,6 +379,22 @@ struct AppStateAndRegressionTests {
         #expect(appState.lastDelivery?.feedback?.contains("couldn’t return") == true)
     }
 
+    @Test func freshInstallKeepsTheModelLoaded() {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let session = DictationSession(audio: MockAudio(), transcriber: MockTranscriber(text: ""),
+                                       idleUnloadDelay: .seconds(60))
+        let appState = AppState(
+            defaults: defaults,
+            session: session,
+            keyboard: DictationKeyboard(hotkeys: MockHotkeys()),
+            autoWarmUp: false
+        )
+        #expect(appState.idleUnloadOption == .never)
+        #expect(session.idleUnloadDelay == nil)
+    }
+
     @Test func preferencesPersistAcrossAppStateRestarts() {
         let (defaults, suite) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
