@@ -34,6 +34,26 @@ enum DictateBrand {
         image.accessibilityDescription = "Dictate"
         return image
     }()
+
+    /// The menu-bar mark with a dot in the top-right corner, shown when an update is waiting.
+    static let markWithBadge: NSImage = {
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            let path = symbol()
+            path.transform(using: AffineTransform(scale: 18.0 / 64))
+            NSColor.black.setFill()
+            path.fill()
+            let dot = NSRect(x: rect.maxX - 6, y: rect.maxY - 6, width: 6, height: 6)
+            // Clear a ring around the dot so it reads as separate from the mark.
+            NSGraphicsContext.current?.compositingOperation = .clear
+            NSBezierPath(ovalIn: dot.insetBy(dx: -1.5, dy: -1.5)).fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            NSBezierPath(ovalIn: dot).fill()
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Dictate, update available"
+        return image
+    }()
 }
 
 struct DictateBrandIcon: View {

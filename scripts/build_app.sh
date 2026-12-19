@@ -77,6 +77,8 @@ cat > "${CONTENTS_DIR}/Info.plist" << EOF
     <string>bAnXv0OMbhCg4Xha3CVNdOggrmV/z0M5JO/Rfv/lko0=</string>
     <key>SUEnableAutomaticChecks</key>
     <true/>
+    <key>SUScheduledCheckInterval</key>
+    <integer>14400</integer>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>

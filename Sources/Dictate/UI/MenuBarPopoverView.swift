@@ -76,6 +76,12 @@ struct MenuBarPopoverView: View {
             if appState.autoPaste && !appState.hasAutoPastePermission {
                 accessibilityWarning
             }
+            if let version = Updates.reminder.availableVersion {
+                MenuBarRowButton(symbol: "arrow.down.circle.fill", title: "Update to Dictate \(version)", badge: "New") {
+                    onClose()
+                    Updates.showAvailableUpdate()
+                }
+            }
             if case .error = appState.modelStatus {
                 MenuBarRowButton(
                     symbol: "arrow.clockwise",

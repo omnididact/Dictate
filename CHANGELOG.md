@@ -40,6 +40,7 @@ Each release lists what changed for people who use Dictate.
 - Settings use plainer wording, and the Streaming tab is now called Output.
 - VoiceOver announces when Dictate starts listening, pastes, copies or hits an error, and reads the Settings switches correctly.
 - The waveform and glow animations use much less CPU.
+- When an update is found, Dictate adds a dot to its menu-bar icon, an "Update to Dictate…" row to the menu and a notification, instead of opening an update window behind your other apps. It now checks every 4 hours instead of once a day.
 
 ## 1.0.0
 
