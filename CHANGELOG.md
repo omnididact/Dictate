@@ -4,6 +4,10 @@ Each release lists what changed for people who use Dictate.
 
 ## Unreleased
 
+### Added
+
+- Open Settings › Version history to see the installed build and read release notes offline.
+
 ### Changed
 
 - While you dictate, the line under the pill shows the icon of the app your words are going into instead of an arrow.

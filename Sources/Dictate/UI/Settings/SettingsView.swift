@@ -9,6 +9,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case dictionary = "Dictionary"
     case history = "History"
     case engine = "Local engine"
+    case versions = "Version history"
 
     var id: String { rawValue }
 
@@ -21,6 +22,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .dictionary: "book"
         case .history: "clock"
         case .engine: "cpu"
+        case .versions: "list.bullet.rectangle"
         }
     }
 }
@@ -148,6 +150,7 @@ struct SettingsWindowView: View {
                 case .dictionary: dictionaryPane
                 case .history: historyPane
                 case .engine: enginePane
+                case .versions: versionHistoryPane
                 }
             }
             .padding(.horizontal, 24)
