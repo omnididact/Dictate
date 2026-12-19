@@ -140,9 +140,11 @@ private struct StepMarkView: View {
 }
 
 struct Spinner: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        TimelineView(.animation) { context in
-            let turn = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9
+        TimelineView(.animation(paused: reduceMotion)) { context in
+            let turn = reduceMotion ? 0 : context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9
             Circle()
                 .trim(from: 0, to: 0.72)
                 .stroke(DictateTheme.processing, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
@@ -283,7 +285,15 @@ private struct OnboardingPane: View {
         case .accessibility:
             VStack(alignment: .leading, spacing: 14) {
                 Text("Accessibility lets Dictate put text into the field you’re typing in. Without it, Dictate can only copy text to your clipboard.")
-                Text(checks.accessibility ? "Dictate is switched on." : "This page ticks off on its own once you switch Dictate on.")
+                if checks.accessibility {
+                    Text("Dictate is switched on.")
+                } else if checks.copyOnly {
+                    Text("You chose Copy only, so dictations go to the clipboard. Turn on Dictate here anytime to have it type for you.")
+                } else {
+                    Text("This page ticks off on its own once you switch Dictate on.")
+                    Text("Already on? Select Dictate in the list, click −, then add it again.")
+                        .font(.system(size: 12.5))
+                }
             }
         case .model:
             ModelStepContent(model: model)
@@ -305,9 +315,10 @@ private struct OnboardingPane: View {
                 Text("Dictate lives in the menu bar. A few things worth knowing:")
                 Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 9) {
                     cheatRow(holds ? "Hold \(key)" : key, holds ? "Talk, release to finish" : "Press to talk, press again to finish")
-                    cheatRow("Right ⌥ + Right ⌘", "Turn what you say into an AI prompt")
-                    cheatRow("Right ⌥ + ⌫", "Undo the last paste")
+                    cheatRow(appState.shortcut.enhanceLabel, "Turn what you say into an AI prompt")
+                    cheatRow(appState.shortcut.undoLabel, "Undo the last paste")
                     cheatRow("“scratch that”", "Remove the last sentence")
+                    cheatRow("“replace that with …”", "Swap the last thing you said")
                 }
                 .font(.system(size: 12))
                 Text("Right-click the menu bar icon to open this guide again.")
@@ -339,14 +350,18 @@ private struct OnboardingPane: View {
                     .buttonStyle(OnboardingButtonStyle(primary: true))
             }
         case .accessibility:
-            if checks.accessibility {
+            if checks.isDone(.accessibility) {
                 continueButton
             } else {
-                Button("Open Accessibility settings") {
-                    TextInjector.requestAccessibilityPrompt()
-                    TextInjector.openAccessibilitySettings()
+                HStack(spacing: 8) {
+                    Button("Use Copy only for now") { model.useCopyOnly() }
+                        .buttonStyle(OnboardingButtonStyle(primary: false))
+                    Button("Open Accessibility settings") {
+                        TextInjector.requestAccessibilityPrompt()
+                        appState.openAccessibilitySettings()
+                    }
+                    .buttonStyle(OnboardingButtonStyle(primary: true))
                 }
-                .buttonStyle(OnboardingButtonStyle(primary: true))
             }
         case .model:
             if appState.modelDownloadError != nil {

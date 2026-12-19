@@ -102,11 +102,11 @@ extension SettingsWindowView {
                                     HStack(spacing: 8) {
                                         Text(AppState.formattedTimestamp(entry.timestamp))
                                             .font(.system(size: 10.5))
-                                            .foregroundStyle(.white.opacity(0.42))
+                                            .foregroundStyle(.white.opacity(0.62))
                                         if let dur = AppState.formattedDuration(entry.audioDuration) {
                                             Text("· \(dur)")
                                                 .font(.system(size: 10.5))
-                                                .foregroundStyle(.white.opacity(0.42))
+                                                .foregroundStyle(.white.opacity(0.62))
                                         }
                                         if entry.enhanced != nil {
                                             Text("Enhanced")
@@ -153,7 +153,7 @@ extension SettingsWindowView {
                                         } label: {
                                             Image(systemName: "trash")
                                                 .font(.system(size: 10.5))
-                                                .foregroundStyle(.white.opacity(0.45))
+                                                .foregroundStyle(.white.opacity(0.62))
                                         }
                                         .buttonStyle(.plain)
                                         .help("Delete entry")

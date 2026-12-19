@@ -32,8 +32,9 @@ print(f"\n{len(runs)} runs -> {sys.argv[1]}\n")
 print(f"{'metric':22} {'median':>9} {'min':>9} {'max':>9}")
 for key in ["clips_run", "clips_errored", "corpus_wer", "first_commit_p50_ms", "first_commit_p90_ms",
             "final_latency_p50_ms", "final_latency_p90_ms", "preview_rewrites", "clips_committed_live",
-            "prefix_violations"]:
-    values = [r[key] for r in runs if r[key] is not None]
+            "prefix_violations", "committed_false_terminators", "final_false_terminators",
+            "final_punct_fixes"]:
+    values = [r[key] for r in runs if r.get(key) is not None]
     if not values:
         print(f"{key:22} {'n/a':>9}")
         continue

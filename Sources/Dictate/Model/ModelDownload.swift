@@ -60,6 +60,40 @@ enum ModelDownload {
         try fm.moveItem(at: staging, to: directory)
     }
 
+    /// What to do with a response to a request that may have asked to resume at `written` bytes.
+    enum ResumeDecision: Equatable {
+        /// The body continues the partial file.
+        case append
+        /// The body is the whole file; drop what was written.
+        case replace
+        /// The server answered with a different range; ask again for the whole file.
+        case restart
+        case fail
+    }
+
+    static func resumeDecision(status: Int, contentRange: String?, written: Int64) -> ResumeDecision {
+        switch status {
+        case 200:
+            return written > 0 ? .replace : .append
+        case 206:
+            guard written > 0 else { return .restart }
+            return contentRangeStart(contentRange) == written ? .append : .restart
+        case 416:
+            return written > 0 ? .restart : .fail
+        default:
+            return .fail
+        }
+    }
+
+    /// The first byte of a `Content-Range: bytes START-END/TOTAL` header.
+    static func contentRangeStart(_ header: String?) -> Int64? {
+        guard let header = header?.trimmingCharacters(in: .whitespaces).lowercased(),
+              header.hasPrefix("bytes ") else { return nil }
+        let range = header.dropFirst("bytes ".count)
+        guard let dash = range.firstIndex(of: "-") else { return nil }
+        return Int64(range[..<dash].trimmingCharacters(in: .whitespaces))
+    }
+
     private static func fetch(_ file: File, to part: URL, progress: @Sendable (Int64) async -> Void) async throws {
         if !FileManager.default.fileExists(atPath: part.path) {
             FileManager.default.createFile(atPath: part.path, contents: nil)
@@ -70,29 +104,44 @@ enum ModelDownload {
         guard written < file.size else { return }
 
         let url = URL(string: "https://huggingface.co/\(repository)/resolve/\(revision)/\(file.path)")!
-        var request = URLRequest(url: url)
-        if written > 0 { request.setValue("bytes=\(written)-", forHTTPHeaderField: "Range") }
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if status == 200, written > 0 {
+        for _ in 0..<2 {
+            var request = URLRequest(url: url)
+            if written > 0 { request.setValue("bytes=\(written)-", forHTTPHeaderField: "Range") }
+            let download = ChunkedDownload(request: request)
+            var decided = false
+            var restart = false
+            for try await event in download.events {
+                switch event {
+                case .response(let status, let contentRange):
+                    switch resumeDecision(status: status, contentRange: contentRange, written: written) {
+                    case .append:
+                        break
+                    case .replace:
+                        try handle.truncate(atOffset: 0)
+                        written = 0
+                    case .restart:
+                        restart = true
+                    case .fail:
+                        download.cancel()
+                        throw Failure.http(status, file.path)
+                    }
+                    decided = true
+                case .data(let data):
+                    guard decided, !restart else { continue }
+                    try handle.write(contentsOf: data)
+                    written += Int64(data.count)
+                    await progress(written)
+                }
+                if restart {
+                    download.cancel()
+                    break
+                }
+            }
+            guard restart else { return }
             try handle.truncate(atOffset: 0)
             written = 0
         }
-        guard status == 200 || status == 206 else { throw Failure.http(status, file.path) }
-
-        let chunkSize = 1 << 20
-        var buffer = Data(capacity: chunkSize)
-        for try await byte in bytes {
-            buffer.append(byte)
-            if buffer.count == chunkSize {
-                try handle.write(contentsOf: buffer)
-                written += Int64(buffer.count)
-                buffer.removeAll(keepingCapacity: true)
-                await progress(written)
-            }
-        }
-        try handle.write(contentsOf: buffer)
-        await progress(written + Int64(buffer.count))
+        throw Failure.http(206, file.path)
     }
 
     private static func verify(_ file: File, at url: URL) throws {
@@ -111,5 +160,64 @@ enum ModelDownload {
             try? FileManager.default.removeItem(at: url)
             throw Failure.corrupt(file.path)
         }
+    }
+}
+
+/// Streams one HTTP request in the chunks URLSession delivers (typically tens of kilobytes),
+/// instead of handing over the body one byte at a time.
+private final class ChunkedDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    enum Event: Sendable {
+        case response(status: Int, contentRange: String?)
+        case data(Data)
+    }
+
+    let events: AsyncThrowingStream<Event, Error>
+    private let continuation: AsyncThrowingStream<Event, Error>.Continuation
+    private var session: URLSession?
+    private var task: URLSessionDataTask?
+    // Delegate callbacks arrive on the session's serial delegate queue.
+    private var sentResponse = false
+
+    init(request: URLRequest) {
+        let (stream, continuation) = AsyncThrowingStream<Event, Error>.makeStream()
+        self.events = stream
+        self.continuation = continuation
+        super.init()
+        let session = URLSession(configuration: .default, delegate: self, delegateQueue: nil)
+        let task = session.dataTask(with: request)
+        self.session = session
+        self.task = task
+        continuation.onTermination = { [weak self] _ in self?.cancel() }
+        task.resume()
+    }
+
+    func cancel() {
+        task?.cancel()
+        session?.invalidateAndCancel()
+    }
+
+    private func sendResponse(of task: URLSessionTask) {
+        guard !sentResponse else { return }
+        sentResponse = true
+        let http = task.response as? HTTPURLResponse
+        continuation.yield(.response(
+            status: http?.statusCode ?? 0,
+            contentRange: http?.value(forHTTPHeaderField: "Content-Range")
+        ))
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        sendResponse(of: dataTask)
+        continuation.yield(.data(data))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        if let error {
+            continuation.finish(throwing: error)
+        } else {
+            sendResponse(of: task)
+            continuation.finish()
+        }
+        session.finishTasksAndInvalidate()
     }
 }

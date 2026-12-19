@@ -109,6 +109,7 @@ final class HotkeyManager {
     var onPromptPressed: (() -> Void)?
     var onEscapePressed: (() -> Void)?
     var onReturnPressed: (() -> Void)?
+    var onSystemSuspend: (() -> Void)?
 
     private static let signature: OSType = 0x44494354
     private static let escapeHotKeyID: UInt32 = 2
@@ -118,11 +119,14 @@ final class HotkeyManager {
     init() {
         installHotKeyHandler()
         let center = NSWorkspace.shared.notificationCenter
-        for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidResignActiveNotification] {
+        let suspending: [Notification.Name] = [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification]
+        for name in suspending + [NSWorkspace.didWakeNotification] {
+            let suspends = suspending.contains(name)
             let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.tracker.reset()
                     self?.rightOptionDownFlag.withLock { $0 = false }
+                    if suspends { self?.onSystemSuspend?() }
                 }
             }
             workspaceObservers.append(observer)

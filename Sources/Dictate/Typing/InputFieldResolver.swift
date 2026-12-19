@@ -150,6 +150,68 @@ enum InputFieldResolver {
 
     private static var recentFields: [MemoryKey: RememberedField] = [:]
     private static let memoryTTL: Duration = .seconds(300)
+    private static var messagingTimeoutConfigured = false
+    private static var accessibilityEnabledPIDs: Set<pid_t> = []
+
+    private static let chromiumBundles: Set<String> = [
+        "com.google.chrome", "com.google.chrome.canary", "com.google.chrome.beta", "com.google.chrome.dev",
+        "org.chromium.chromium", "com.brave.browser", "com.microsoft.edgemac", "com.vivaldi.vivaldi",
+        "company.thebrowser.browser", "com.operasoftware.opera"
+    ]
+
+    /// Caps every Accessibility call at 0.25 s (the default is 6 s), so an app that stops
+    /// responding can't freeze Dictate's main thread.
+    static func configureMessagingTimeout() {
+        guard !messagingTimeoutConfigured else { return }
+        messagingTimeoutConfigured = true
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
+    }
+
+    /// Asks Electron (AXManualAccessibility) and Chromium browsers (AXEnhancedUserInterface)
+    /// to build their accessibility tree, once per process.
+    static func enableAccessibility(for pid: pid_t, bundleIdentifier: String?) {
+        configureMessagingTimeout()
+        guard TextInjector.isAccessibilityGranted, !accessibilityEnabledPIDs.contains(pid) else { return }
+        accessibilityEnabledPIDs.insert(pid)
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        if let id = bundleIdentifier?.lowercased(), chromiumBundles.contains(id) {
+            AXUIElementSetAttributeValue(app, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+        }
+    }
+
+    enum FocusedElementQuery {
+        case element(AXUIElement)
+        /// The app reported that nothing has keyboard focus.
+        case nothing
+        /// The app didn't answer (busy, timed out, tree not built yet); try again later.
+        case unknown
+    }
+
+    static func queryFocusedElement(in pid: pid_t) -> FocusedElementQuery {
+        var focused: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(
+            AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute as CFString, &focused
+        )
+        switch status {
+        case .success:
+            guard let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return .nothing }
+            return .element(focused as! AXUIElement)
+        case .noValue, .attributeUnsupported:
+            return .nothing
+        default:
+            return .unknown
+        }
+    }
+
+    static func window(of element: AXUIElement) -> AXUIElement? {
+        elementAttribute(element, kAXWindowAttribute)
+    }
+
+    /// Whether keystrokes may follow focus to `element`: an editable, non-secure text input.
+    static func canTypeInto(_ element: AXUIElement) -> Bool {
+        isAlreadyTextInput(element) && !isSecureElement(element)
+    }
 
     static func isDirectKeyboardApp(bundleIdentifier: String?) -> Bool {
         guard let id = bundleIdentifier?.lowercased() else { return false }
@@ -157,7 +219,7 @@ enum InputFieldResolver {
     }
 
     static func rememberFocusedElement(_ element: AXUIElement, in pid: pid_t) {
-        guard isAlreadyTextInput(element) else { return }
+        guard canTypeInto(element) else { return }
         let app = AXUIElementCreateApplication(pid)
         let title = activeWindow(of: app).flatMap { stringAttribute($0, kAXTitleAttribute) } ?? ""
         let key = MemoryKey(pid: pid, windowTitle: title)
@@ -177,9 +239,18 @@ enum InputFieldResolver {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.15)
 
-        if let focused = LiveTyper.focusedElement(in: pid), isAlreadyTextInput(focused) {
-            rememberFocusedElement(focused, in: pid)
-            return .alreadyFocused
+        switch queryFocusedElement(in: pid) {
+        case .element(let focused):
+            if isSecureElement(focused) { return .none }
+            if isAlreadyTextInput(focused) {
+                rememberFocusedElement(focused, in: pid)
+                return .alreadyFocused
+            }
+        case .unknown:
+            // Without knowing what has focus, picking a field could steal focus into a search box.
+            return .none
+        case .nothing:
+            break
         }
 
         guard let window = activeWindow(of: app) else { return .none }

@@ -1,3 +1,4 @@
+import AppKit
 import Carbon
 import CoreGraphics
 import Foundation
@@ -16,6 +17,8 @@ final class ReviewKeyHandler {
     private nonisolated(unsafe) var source: CFRunLoopSource?
     private var isDraft = false
     private var hasRevision = false
+    /// The app that was frontmost when the review opened; keys typed in any other app pass through.
+    private var ownerPID: pid_t?
 
     deinit {
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
@@ -26,6 +29,7 @@ final class ReviewKeyHandler {
         self.isDraft = isDraft
         self.hasRevision = hasRevision
         guard tap == nil else { return }
+        ownerPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
             place: .headInsertEventTap,
@@ -52,6 +56,7 @@ final class ReviewKeyHandler {
         if let tap { CFMachPortInvalidate(tap) }
         source = nil
         tap = nil
+        ownerPID = nil
     }
 
     private func handle(_ type: CGEventType, event: CGEvent) -> Bool {
@@ -60,12 +65,23 @@ final class ReviewKeyHandler {
             return false
         }
         guard event.getIntegerValueField(.keyboardEventAutorepeat) == 0 else { return false }
+        guard Self.appliesToFrontmost(
+            frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            ownerPID: ownerPID,
+            selfPID: ProcessInfo.processInfo.processIdentifier
+        ) else { return false }
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
         guard let action = Self.action(keyCode: keyCode, flags: event.flags, isDraft: isDraft, hasRevision: hasRevision) else {
             return false
         }
         onAction?(action)
         return true
+    }
+
+    /// Review keys only act in the app the review belongs to, or in Dictate itself.
+    static func appliesToFrontmost(frontmostPID: pid_t?, ownerPID: pid_t?, selfPID: pid_t) -> Bool {
+        guard let frontmostPID else { return true }
+        return frontmostPID == selfPID || frontmostPID == ownerPID
     }
 
     static func action(keyCode: Int64, flags: CGEventFlags, isDraft: Bool, hasRevision: Bool) -> Action? {

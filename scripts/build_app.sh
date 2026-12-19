@@ -5,6 +5,11 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="Dictate"
 VERSION="${VERSION:-$(git -C "${ROOT_DIR}" describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || true)}"
 VERSION="${VERSION:-0.0.0}"
+# Sparkle compares CFBundleVersion, so it must count every commit: a shallow clone would ship a lower number.
+if [[ "$(git -C "${ROOT_DIR}" rev-parse --is-shallow-repository)" == "true" ]]; then
+    echo "Error: this is a shallow clone, so the build number would be wrong. Run 'git fetch --unshallow' first." >&2
+    exit 1
+fi
 BUILD="$(git -C "${ROOT_DIR}" rev-list --count HEAD)"
 APP_BUNDLE="${ROOT_DIR}/${APP_NAME}.app"
 CONTENTS_DIR="${APP_BUNDLE}/Contents"
@@ -72,6 +77,8 @@ cat > "${CONTENTS_DIR}/Info.plist" << EOF
     <string>bAnXv0OMbhCg4Xha3CVNdOggrmV/z0M5JO/Rfv/lko0=</string>
     <key>SUEnableAutomaticChecks</key>
     <true/>
+    <key>SUScheduledCheckInterval</key>
+    <integer>14400</integer>
     <key>LSMinimumSystemVersion</key>
     <string>15.0</string>
     <key>LSUIElement</key>
@@ -117,7 +124,18 @@ trap 'restore_keychains; rm -rf "${ICON_DIR}"' EXIT
 security list-keychains -d user -s "${ORIGINAL_KEYCHAINS[@]}" "${KEYCHAIN}"
 
 echo "Signing ${APP_BUNDLE} with local certificate..."
-codesign --force --deep --keychain "${KEYCHAIN}" --sign "${IDENTITY}" "${APP_BUNDLE}"
+sign() { codesign --force --keychain "${KEYCHAIN}" --sign "${IDENTITY}" "$@"; }
+# Inside out: Sparkle's helpers, then the framework, then the app (codesign --deep is deprecated).
+SPARKLE="${CONTENTS_DIR}/Frameworks/Sparkle.framework"
+SPARKLE_VERSION="$(cd "${SPARKLE}/Versions/Current" && pwd -P)"
+for helper in "${SPARKLE_VERSION}"/XPCServices/*.xpc; do
+    if [[ -e "${helper}" ]]; then sign --preserve-metadata=entitlements "${helper}"; fi
+done
+for helper in "${SPARKLE_VERSION}/Autoupdate" "${SPARKLE_VERSION}/Updater.app"; do
+    if [[ -e "${helper}" ]]; then sign "${helper}"; fi
+done
+sign "${SPARKLE}"
+sign "${APP_BUNDLE}"
 restore_keychains
 
 echo "Done! App bundle ready at: ${APP_BUNDLE}"

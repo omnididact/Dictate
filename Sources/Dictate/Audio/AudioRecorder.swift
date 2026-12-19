@@ -9,9 +9,12 @@ struct AudioInputDevice: Identifiable, Hashable, Sendable {
 }
 
 final class SampleBuffer: @unchecked Sendable {
+    /// Audio kept from before the speech gate opens (375 ms at 16 kHz).
+    static let preRollSamples = 6_000
+
     private let lock = NSLock()
     private var samples: [Float] = []
-    private var pending: [Float] = []
+    private var pending = PreRollBuffer(capacity: SampleBuffer.preRollSamples)
     private var captured = 0
     private var lastVoice = 0
     private var voicedFrames = 0
@@ -24,10 +27,7 @@ final class SampleBuffer: @unchecked Sendable {
         if samples.capacity < 16_000 * 30 {
             samples.reserveCapacity(16_000 * 30)
         }
-        pending.removeAll(keepingCapacity: true)
-        if pending.capacity < 4_096 {
-            pending.reserveCapacity(4_096)
-        }
+        pending.removeAll()
         captured = 0
         lastVoice = 0
         voicedFrames = 0
@@ -53,12 +53,10 @@ final class SampleBuffer: @unchecked Sendable {
             lastVoice = captured
         }
         if voicedFrames >= 7 {
-            samples.append(contentsOf: pending)
-            pending.removeAll(keepingCapacity: true)
+            pending.drain(into: &samples)
             samples.append(contentsOf: newSamples)
         } else {
-            pending.append(contentsOf: newSamples)
-            if pending.count > 3_840 { pending.removeFirst(pending.count - 3_840) }
+            pending.append(newSamples)
         }
         return captured
     }
@@ -67,7 +65,7 @@ final class SampleBuffer: @unchecked Sendable {
         lock.lock()
         self.muted = muted
         if muted {
-            pending.removeAll(keepingCapacity: true)
+            pending.removeAll()
             voicedFrames = 0
         }
         captureVersion += 1
@@ -108,6 +106,9 @@ final class AudioRecorder {
     var onSpectrumUpdate: (@Sendable (AudioSpectrum) -> Void)?
     var onConfigurationLost: (() -> Void)?
     private var isRecording = false
+    private var wantsRecording = false
+    private var selectedDeviceUID: String?
+    private var restartTask: Task<Void, Never>?
     private var minVoicePower: Float = 0.00001
     private var voiceFloorMultiplier: Float = 5.0
     private nonisolated(unsafe) var configObserver: NSObjectProtocol?
@@ -204,9 +205,12 @@ final class AudioRecorder {
     }
 
     func start(deviceID: AudioDeviceID? = nil) throws {
+        cancelPendingRestart()
         stopSilently()
         sampleBuffer.reset()
+        selectedDeviceUID = deviceID.flatMap { Self.getStringProperty(deviceID: $0, selector: kAudioDevicePropertyDeviceUID) }
         try startEngine(deviceID: deviceID)
+        wantsRecording = true
     }
 
     private func startEngine(deviceID: AudioDeviceID?) throws {
@@ -288,13 +292,41 @@ final class AudioRecorder {
     }
 
     private func handleConfigurationChange() {
-        guard isRecording else { return }
-        stopSilently()
-        do {
-            try startEngine(deviceID: nil)
-        } catch {
-            onConfigurationLost?()
+        guard wantsRecording else { return }
+        restartTask?.cancel()
+        restartTask = Task { [weak self] in
+            try? await Task.sleep(for: AudioRestartPolicy.debounce)
+            guard !Task.isCancelled else { return }
+            await self?.restartAfterConfigurationChange()
         }
+    }
+
+    /// Reopens the user's selected mic (or the default if it disappeared), retrying for about a second
+    /// because a device that is switching profile can briefly report no usable format.
+    private func restartAfterConfigurationChange() async {
+        for delay in AudioRestartPolicy.attemptDelays {
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard wantsRecording, !Task.isCancelled else { return }
+            stopSilently()
+            let devices = Self.availableInputDevices().map { (uid: $0.uid, id: $0.id) }
+            let deviceID = AudioRestartPolicy.deviceToReopen(selectedUID: selectedDeviceUID, available: devices)
+            do {
+                try startEngine(deviceID: deviceID)
+                restartTask = nil
+                return
+            } catch {
+                continue
+            }
+        }
+        guard wantsRecording, !Task.isCancelled else { return }
+        restartTask = nil
+        wantsRecording = false
+        onConfigurationLost?()
+    }
+
+    private func cancelPendingRestart() {
+        restartTask?.cancel()
+        restartTask = nil
     }
 
     private final class TapScratch: @unchecked Sendable {
@@ -305,6 +337,9 @@ final class AudioRecorder {
         var lastCallbackTime: CFAbsoluteTime = 0
         var lastReportedRest = true
         var lastReportedSecond = -1
+        private var channelEnergy: [Float] = []
+        private var analyzedBuffers = 0
+        private var lockedChannel: Int?
 
         init(minVoicePower: Float, floorMultiplier: Float, recordVoicedPowers: Bool = false) {
             self.meter = SpeechMeter(
@@ -321,10 +356,12 @@ final class AudioRecorder {
             converter: AVAudioConverter,
             ratio: Double
         ) -> AVAudioPCMBuffer? {
-            let monoDestination: AVAudioPCMBuffer? = pcmBuffer.format == monoInputFormat
+            let isMono = pcmBuffer.format == monoInputFormat
+            let monoDestination: AVAudioPCMBuffer? = isMono
                 ? nil
                 : Self.reuse(&monoBuffer, format: monoInputFormat, frameCapacity: pcmBuffer.frameLength)
-            guard let mono = AudioRecorder.monoInput(pcmBuffer, format: monoInputFormat, into: monoDestination) else {
+            let channel = isMono ? nil : selectChannel(for: pcmBuffer)
+            guard let mono = AudioRecorder.monoInput(pcmBuffer, format: monoInputFormat, into: monoDestination, channel: channel) else {
                 return nil
             }
             let frameCapacity = AVAudioFrameCount(Double(pcmBuffer.frameLength) * ratio) + 64
@@ -344,6 +381,24 @@ final class AudioRecorder {
             }
             guard error == nil, converted.frameLength > 0 else { return nil }
             return converted
+        }
+
+        /// Picks the loudest channel by energy accumulated since the start, then keeps it once
+        /// speech has been heard, so a multi-channel input doesn't flip between mics mid-sentence.
+        private func selectChannel(for buffer: AVAudioPCMBuffer) -> Int {
+            if let lockedChannel { return lockedChannel }
+            let energies = AudioRecorder.channelEnergies(buffer)
+            guard !energies.isEmpty else { return 0 }
+            if channelEnergy.count != energies.count {
+                channelEnergy = Array(repeating: 0, count: energies.count)
+            }
+            for index in energies.indices { channelEnergy[index] += energies[index] }
+            analyzedBuffers += 1
+            let best = AudioRecorder.loudestChannel(channelEnergy)
+            if analyzedBuffers >= 24, channelEnergy[best] > 0.5 {
+                lockedChannel = best
+            }
+            return best
         }
 
         private static func reuse(
@@ -397,24 +452,49 @@ final class AudioRecorder {
                     if !isRest && scratch.lastReportedRest { return true }
                     if isRest && !scratch.lastReportedRest { return true }
                     if wholeSecond != scratch.lastReportedSecond { return true }
-                    let minInterval = isRest ? 0.25 : 0.020
+                    let minInterval = isRest ? 0.25 : 0.033
                     return (now - scratch.lastCallbackTime) >= minInterval
                 }()
                 if shouldEmit {
                     scratch.lastCallbackTime = now
                     scratch.lastReportedRest = isRest
                     scratch.lastReportedSecond = wholeSecond
-                    levelCallback?(levels, duration)
                     spectrumCallback?(scratch.meter.spectrum)
+                    levelCallback?(levels, duration)
                 }
             }
         }
     }
 
+    nonisolated static func channelEnergies(_ input: AVAudioPCMBuffer) -> [Float] {
+        guard let inputChannels = input.floatChannelData else { return [] }
+        let frameCount = Int(input.frameLength)
+        let stride = input.stride
+        return (0..<Int(input.format.channelCount)).map { channel in
+            let samples = input.format.isInterleaved ? inputChannels[0] + channel : inputChannels[channel]
+            var energy: Float = 0
+            for frame in 0..<frameCount {
+                let sample = samples[frame * stride]
+                energy += sample * sample
+            }
+            return energy
+        }
+    }
+
+    nonisolated static func loudestChannel(_ energies: [Float]) -> Int {
+        var best = 0
+        for index in energies.indices where energies[index] > energies[best] {
+            best = index
+        }
+        return best
+    }
+
+    /// Copies one channel of `input` into a mono buffer: `channel` if given, otherwise the loudest in this buffer.
     nonisolated static func monoInput(
         _ input: AVAudioPCMBuffer,
         format: AVAudioFormat,
-        into reusableBuffer: AVAudioPCMBuffer? = nil
+        into reusableBuffer: AVAudioPCMBuffer? = nil,
+        channel: Int? = nil
     ) -> AVAudioPCMBuffer? {
         if input.format == format { return input }
         guard let inputChannels = input.floatChannelData,
@@ -424,20 +504,10 @@ final class AudioRecorder {
 
         let frameCount = Int(input.frameLength)
         let stride = input.stride
-        var strongestChannel = inputChannels[0]
-        var strongestEnergy: Float = -1
-        for channel in 0..<Int(input.format.channelCount) {
-            let samples = input.format.isInterleaved ? inputChannels[0] + channel : inputChannels[channel]
-            var energy: Float = 0
-            for frame in 0..<frameCount {
-                let sample = samples[frame * stride]
-                energy += sample * sample
-            }
-            if energy > strongestEnergy {
-                strongestEnergy = energy
-                strongestChannel = samples
-            }
-        }
+        let channelCount = Int(input.format.channelCount)
+        let chosen = channel.flatMap { (0..<channelCount).contains($0) ? $0 : nil }
+            ?? loudestChannel(channelEnergies(input))
+        let strongestChannel = input.format.isInterleaved ? inputChannels[0] + chosen : inputChannels[chosen]
 
         mono.frameLength = input.frameLength
         if stride == 1 {
@@ -451,6 +521,8 @@ final class AudioRecorder {
     }
 
     func stop() -> [Float] {
+        wantsRecording = false
+        cancelPendingRestart()
         stopSilently()
         return sampleBuffer.drain()
     }
@@ -464,6 +536,8 @@ final class AudioRecorder {
     }
 
     func cancel() {
+        wantsRecording = false
+        cancelPendingRestart()
         stopSilently()
         sampleBuffer.reset()
     }

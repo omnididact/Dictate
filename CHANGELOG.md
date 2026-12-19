@@ -2,6 +2,46 @@
 
 Each release lists what changed for people who use Dictate.
 
+## 1.1.0
+
+### Fixed
+
+- Question marks, exclamation marks and commas no longer appear in the middle of sentences after a pause or during long dictations.
+- Live typing no longer loses words when focus moves to another field, no longer stops for good after one failed write, and keeps up when a web or Electron text box redraws itself.
+- Live typing no longer types the same text twice when Dictate attaches to a field after it started typing.
+- Live typing is no longer silently turned off by switching prompt mode on and back off while recording.
+- When live typing can't finish, Dictate pastes or copies only the part it didn't type, instead of the whole text.
+- Live typing never types into password fields, and no longer runs half-dictated commands in terminals by sending a line break.
+- Undo now refuses to delete anything when the text changed after it was typed, instead of deleting whatever was in front of the cursor.
+- Right Option + Delete goes back to deleting a word as soon as you type something else after a dictation.
+- Pasting puts back whatever was on your clipboard before.
+- "Scratch that", "replace that with" and "actually make it" only work as commands at the start of a sentence, so they no longer delete words from ordinary speech.
+- Real repeated words such as "that that" are kept, and removing "um" no longer leaves a stray comma.
+- Learn corrections only learns likely mishearings, not changes of mind or edits to common words.
+- The microphone turns off as soon as you stop recording.
+- Pressing the shortcut while Dictate is still transcribing starts the next recording when it finishes, instead of being ignored. Escape (or ✕ on the pill) cancels transcribing and copies what was heard.
+- Connecting AirPods or another audio device mid-dictation keeps your chosen microphone and no longer ends the recording.
+- Sleeping the Mac or switching users while recording stops the recording and copies the text.
+- The start of the first word is less likely to be cut off.
+- Hold Space to mute no longer swaps the order of letters typed quickly after a space.
+- A damaged voice model can be downloaded again from the error message.
+- One unreadable entry no longer erases all of History.
+- Enhance prompt finds Codex and Claude Code installed with nvm, Volta, asdf, mise, pnpm or Bun, and shows the tool's own error message when it fails.
+- Pausing media resumes only the app that was paused.
+- Settings carry over from builds that used the old bundle ID. Microphone and Accessibility access must be granted again.
+
+### Changed
+
+- The pill shows which app and field your words are going to, and warns when live typing has stopped or there is no text field.
+- The pill shows "Loading model…" while the voice model loads, and keeps the model loaded for 30 minutes by default instead of 5.
+- The pill's Undo button now appears after a paste, and failures show what went wrong with a Fix button where one helps.
+- Dictate warns in the menu and in Settings when Accessibility access is off, and setup can finish in Copy only mode without it.
+- The prompt review window's keys only act in the app you were working in.
+- Settings use plainer wording, and the Streaming tab is now called Output.
+- VoiceOver announces when Dictate starts listening, pastes, copies or hits an error, and reads the Settings switches correctly.
+- The waveform and glow animations use much less CPU.
+- When an update is found, Dictate adds a dot to its menu-bar icon, an "Update to Dictate…" row to the menu and a notification, instead of opening an update window behind your other apps. It now checks every 4 hours instead of once a day.
+
 ## 1.0.0
 
 First public release.

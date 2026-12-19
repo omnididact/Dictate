@@ -24,7 +24,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
+        LegacyDefaultsMigration.runIfNeeded()
+        InputFieldResolver.configureMessagingTimeout()
         _ = Updates.controller
+        Updates.reminder.activate()
 
         let state = AppState()
         self.appState = state
@@ -75,6 +78,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         state.onMenuBarNeedsUpdate = { [weak self] in
             self?.updateStatusItemAppearance()
         }
+        Updates.reminder.onChange = { [weak self] in
+            self?.updateStatusItemAppearance()
+        }
         updateStatusItemAppearance()
 
         let onboarding = OnboardingWindowController(appState: state)
@@ -122,10 +128,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         PromptWorker.terminateAllSubprocesses()
+        HistoryWriter.shared.flush()
     }
 
     private func updateStatusItemAppearance() {
         guard let button = statusItem?.button, let state = appState else { return }
+        let updateVersion = Updates.reminder.availableVersion
+        let image = updateVersion == nil ? DictateBrand.mark : DictateBrand.markWithBadge
+        if button.image !== image { button.image = image }
         switch state.dictationState {
         case .listening:
             if state.isMicrophoneMuted {
@@ -149,7 +159,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             button.toolTip = "Dictate — Allow microphone access"
         case .idle, .completed, .promptReview:
             button.contentTintColor = nil
-            button.toolTip = "Dictate"
+            button.toolTip = updateVersion.map { "Dictate — Update \($0) available" } ?? "Dictate"
         }
     }
 
@@ -235,7 +245,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setupItem.target = self
         menu.addItem(setupItem)
 
-        let updateItem = NSMenuItem(title: "Check for Updates…", action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
+        let updateTitle = Updates.reminder.availableVersion.map { "Install Update \($0)…" } ?? "Check for Updates…"
+        let updateItem = NSMenuItem(title: updateTitle, action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: "")
         updateItem.target = Updates.controller
         menu.addItem(updateItem)
 

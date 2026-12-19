@@ -30,7 +30,7 @@ The setup window then asks for microphone and Accessibility access and downloads
 
 - Press Right Option to start and stop recording, or switch to hold-to-talk in Settings. Press Escape to cancel.
 - Choose how text arrives. **Stream live** types sentences into the focused field while you speak. **Paste on stop** pastes the whole text when you stop. **Copy only** puts it on the clipboard.
-- A floating pill shows your words as you speak, with a mute button, an expandable transcript, and **Undo** for the last paste.
+- A floating pill shows which app and field receive your words, with a mute button, an expandable live transcript, and **Undo** for the last paste.
 - Speech recognition runs on your Mac with NVIDIA Parakeet TDT 0.6B v2 on Core ML. It needs no account.
 - Fix mistakes by voice. Say "scratch that" to remove the last sentence, "replace that with" to swap it, or "actually make it" to change the last word.
 - Add preferred spellings to the dictionary. With **Learn corrections** on, Dictate saves a spelling after you correct the same word twice.

@@ -5,6 +5,31 @@ extension SettingsWindowView {
         VStack(alignment: .leading, spacing: 14) {
             paneHeader("General")
 
+            if appState.autoPaste && !appState.hasAutoPastePermission {
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(DictateTheme.attention)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Typing is off")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                        Text("Dictate needs Accessibility permission to type into other apps. Until then, text is only copied. Already on? Select Dictate in the list, click −, then add it again.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Button("Fix") { appState.openAccessibilitySettings() }
+                        .controlSize(.small)
+                }
+                .padding(12)
+                .background(DictateTheme.attention.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(DictateTheme.attention.opacity(0.35), lineWidth: 0.75)
+                }
+            }
+
             HStack(spacing: 15) {
                 DictateBrandIcon(size: 54)
                 VStack(alignment: .leading, spacing: 4) {
@@ -21,7 +46,7 @@ extension SettingsWindowView {
                         HStack(spacing: 6) {
                             Image(systemName: isListening ? "stop.fill" : "play.fill")
                                 .font(.system(size: 9.5, weight: .semibold))
-                            Text(isListening ? "Stop dictation" : "Test dictation")
+                            Text(isListening ? "Stop dictation" : "Dictate into last app")
                                 .font(.system(size: 11.5, weight: .medium))
                         }
                         .foregroundStyle(.white)
@@ -34,6 +59,7 @@ extension SettingsWindowView {
                     }
                     .buttonStyle(.plain)
                     .disabled(appState.dictationState == .transcribing || appState.promptActive)
+                    .help("Starts dictation for the app you used before opening Settings. Press \(appState.shortcut.displayLabel) in any app to dictate there.")
                     .padding(.top, 4)
                 }
                 Spacer(minLength: 0)
@@ -57,6 +83,12 @@ extension SettingsWindowView {
                         Text(loginError)
                             .font(.system(size: 11))
                             .foregroundStyle(DictateTheme.attention)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if appState.launchAtLoginNeedsApproval {
+                            Spacer()
+                            Button("Open Login Items") { appState.openLoginItemsSettings() }
+                                .controlSize(.small)
+                        }
                     }
                 }
                 SettingsRow(showDivider: false) {

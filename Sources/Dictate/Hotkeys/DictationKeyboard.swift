@@ -11,10 +11,19 @@ protocol DictationHotkeys: AnyObject {
     var onPromptPressed: (() -> Void)? { get set }
     var onEscapePressed: (() -> Void)? { get set }
     var onReturnPressed: (() -> Void)? { get set }
+    /// The Mac is about to sleep or the user switched away from this login session.
+    var onSystemSuspend: (() -> Void)? { get set }
     func register(shortcut: DictationShortcut) -> Bool
     func suspend()
     func setEscapeCaptureEnabled(_ enabled: Bool)
     func setReturnCaptureEnabled(_ enabled: Bool)
+}
+
+extension DictationHotkeys {
+    var onSystemSuspend: (() -> Void)? {
+        get { nil }
+        set {}
+    }
 }
 
 extension HotkeyManager: DictationHotkeys {}
@@ -33,6 +42,12 @@ final class DictationKeyboard {
 
     var activationMode: ActivationMode = .toggle
     var onAction: ((Action) -> Bool)?
+    /// The dictation key went down; a good moment to start loading an unloaded model.
+    var onShortcutDown: (() -> Void)?
+    /// Sleep or a user switch: the keyboard state is reset and the app should stop listening.
+    var onSystemSuspend: (() -> Void)?
+    /// The user typed something else after a dictation, so Undo no longer applies.
+    var onUndoInvalidated: (() -> Void)?
     var onMuteChanged: ((Bool) -> Void)?
     var onReviewKey: ((ReviewKeyHandler.Action) -> Void)?
 
@@ -41,6 +56,7 @@ final class DictationKeyboard {
     private let undoKey = UndoKey()
     private let reviewKeys = ReviewKeyHandler()
     private var isRecording = false
+    private var isTranscribing = false
     private var isPromptActive = false
     private var holdOwnsRecording = false
     private var pendingTogglePress = false
@@ -56,6 +72,7 @@ final class DictationKeyboard {
         hotkeys.onPromptPressed = { [weak self] in _ = self?.onAction?(.prompt) }
         hotkeys.onEscapePressed = { [weak self] in _ = self?.onAction?(.cancel) }
         hotkeys.onReturnPressed = { [weak self] in _ = self?.onAction?(.submit) }
+        hotkeys.onSystemSuspend = { [weak self] in self?.systemSuspended() }
         spaceMute.onMuteChanged = { [weak self] in self?.onMuteChanged?($0) }
         undoKey.onUndo = { [weak self] in
             guard let self else { return }
@@ -63,10 +80,12 @@ final class DictationKeyboard {
             holdOwnsRecording = false
             _ = onAction?(.undo)
         }
+        undoKey.onInvalidate = { [weak self] in self?.onUndoInvalidated?() }
         reviewKeys.onAction = { [weak self] in self?.onReviewKey?($0) }
     }
 
     private func pressShortcut() {
+        onShortcutDown?()
         switch activationMode {
         case .toggle:
             pendingTogglePress = true
@@ -76,6 +95,7 @@ final class DictationKeyboard {
     }
 
     private func pressPromptChord() {
+        onShortcutDown?()
         promptChord = true
         if activationMode == .toggle {
             pendingTogglePress = true
@@ -118,14 +138,32 @@ final class DictationKeyboard {
         isRecording = false
         holdOwnsRecording = false
         pendingTogglePress = false
-        hotkeys.setEscapeCaptureEnabled(isPromptActive)
+        hotkeys.setEscapeCaptureEnabled(isPromptActive || isTranscribing)
         hotkeys.setReturnCaptureEnabled(false)
         spaceMute.stop()
     }
 
+    /// Keeps Escape captured after the mic closes so a slow transcription can be cancelled.
+    func transcriptionStarted() {
+        isTranscribing = true
+        hotkeys.setEscapeCaptureEnabled(true)
+    }
+
+    func transcriptionEnded() {
+        isTranscribing = false
+        hotkeys.setEscapeCaptureEnabled(isPromptActive || isRecording)
+    }
+
+    private func systemSuspended() {
+        promptChord = false
+        holdOwnsRecording = false
+        pendingTogglePress = false
+        onSystemSuspend?()
+    }
+
     func setPromptActive(_ active: Bool, review: PromptReview? = nil) {
         isPromptActive = active
-        hotkeys.setEscapeCaptureEnabled(active || isRecording)
+        hotkeys.setEscapeCaptureEnabled(active || isRecording || isTranscribing)
         if active, let review, TextInjector.canAutoPaste {
             reviewKeys.start(isDraft: review.isDraft, hasRevision: review.entry.enhanced != nil)
         } else {

@@ -35,8 +35,12 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
     private var lastPromptRecording = false
     private var progressTask: Task<Void, Never>?
     private var transitionID = 0
-    private let positionKey = "dictate.pillCenter"
-    private var preferredCenter: CGPoint?
+    private let legacyPositionKey = "dictate.pillCenter"
+    private let positionKey = "dictate.pillCenterFraction"
+    /// Where the user dragged the pill, relative to the visible frame of whichever screen it is on.
+    private var preferredFraction: CGPoint?
+    private var followScreen: NSScreen?
+    private var screenNeedsRefresh = true
     private var automaticFrame: CGRect = .zero
     private var moveTask: Task<Void, Never>?
     private var userDraggedDuringSession = false
@@ -58,7 +62,15 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         self.appState = appState
         hosting = NSHostingView(rootView: PillView(appState: appState, presentation: presentation))
         if let saved = UserDefaults.standard.string(forKey: positionKey) {
-            preferredCenter = NSPointFromString(saved)
+            preferredFraction = NSPointFromString(saved)
+        } else if let legacy = UserDefaults.standard.string(forKey: legacyPositionKey) {
+            let point = NSPointFromString(legacy)
+            if let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) {
+                let fraction = PillLayout.fraction(of: point, in: screen.visibleFrame)
+                preferredFraction = fraction
+                UserDefaults.standard.set(NSStringFromPoint(fraction), forKey: positionKey)
+            }
+            UserDefaults.standard.removeObject(forKey: legacyPositionKey)
         }
         panel = FloatingHUDPanel(
             contentRect: CGRect(origin: .zero, size: PillLayout.size(for: .idle)),
@@ -126,12 +138,15 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateVisibility() }
+            MainActor.assumeIsolated {
+                self?.screenNeedsRefresh = true
+                self?.updateVisibility()
+            }
         }
         let wsCenter = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
             let obs = wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.keepInForegroundIfVisible() }
+                MainActor.assumeIsolated { self?.frontmostAppChanged() }
             }
             workspaceObservers.append(obs)
         }
@@ -140,6 +155,59 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
 
     private var visualPanelFrame: CGRect {
         panel.frame.insetBy(dx: PillLayout.glowMargin, dy: PillLayout.glowMargin)
+    }
+
+    private func frontmostAppChanged() {
+        appState.refreshAccessibilityStatus()
+        screenNeedsRefresh = true
+        keepInForegroundIfVisible()
+        if appState.dictationState == .idle { updateVisibility() }
+    }
+
+    /// The screen showing the frontmost window of `pid`, read from the window server
+    /// (no Accessibility round trip, so an unresponsive app can't stall the pill).
+    private static func screenOfFrontWindow(pid: pid_t?) -> NSScreen? {
+        guard let pid,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+              let info = list.first(where: { info in
+                  (info[kCGWindowOwnerPID as String] as? pid_t) == pid && ((info[kCGWindowLayer as String] as? Int) ?? 0) == 0
+              }),
+              let boundsInfo = info[kCGWindowBounds as String] as? NSDictionary,
+              let bounds = CGRect(dictionaryRepresentation: boundsInfo as CFDictionary)
+        else { return nil }
+        let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
+            ?? NSScreen.screens.first?.frame.height ?? 0
+        let mid = CGPoint(x: bounds.midX, y: primaryHeight - bounds.midY)
+        return NSScreen.screens.first { $0.frame.contains(mid) }
+    }
+
+    private func resolveFollowScreen(for state: DictationState?) -> NSScreen? {
+        let stale = followScreen.map { screen in !NSScreen.screens.contains { $0 == screen } } ?? true
+        let startingSession = state == .listening && presentation.state != .listening
+        if stale || startingSession || !panel.isVisible || (state == .idle && screenNeedsRefresh) {
+            let pid = appState.activeTarget?.pid ?? TextInjector.frontmostExternalApplication?.processIdentifier
+            followScreen = Self.screenOfFrontWindow(pid: pid) ?? NSScreen.main ?? NSScreen.screens.first
+            screenNeedsRefresh = false
+        }
+        return followScreen
+    }
+
+    private func announce(_ state: DictationState?) {
+        guard let state else { return }
+        switch state {
+        case .listening:
+            AccessibilityAnnouncer.announce(appState.isMicrophoneMuted ? "Listening, muted" : "Listening")
+        case .transcribing:
+            AccessibilityAnnouncer.announce("Transcribing")
+        case .microphonePermission:
+            AccessibilityAnnouncer.announce("Dictate needs microphone access")
+        case .enhancing(let name):
+            AccessibilityAnnouncer.announce("Enhancing with \(name)")
+        case .promptReview:
+            AccessibilityAnnouncer.announce("Prompt ready to review")
+        case .idle, .completed, .error:
+            break
+        }
     }
 
     private func keepInForegroundIfVisible() {
@@ -165,7 +233,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
 
     func resetPosition() {
         moveTask?.cancel()
-        preferredCenter = nil
+        preferredFraction = nil
         UserDefaults.standard.removeObject(forKey: positionKey)
         updateVisibility()
     }
@@ -203,12 +271,10 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         let anchorScreen = anchorForFollowUp.flatMap { anchor in
             NSScreen.screens.first { $0.frame.contains(CGPoint(x: anchor.midX, y: anchor.midY)) }
         }
-        let savedScreen = NSScreen.screens.first { screen in
-            preferredCenter.map { screen.frame.contains($0) } ?? false
-        }
-        guard let screen = anchorScreen ?? savedScreen ?? NSScreen.main ?? NSScreen.screens.first else { return }
-        let center = savedScreen == nil ? nil : preferredCenter
+        let currentScreen = anchorScreen == nil ? resolveFollowScreen(for: state) : nil
+        guard let screen = anchorScreen ?? currentScreen ?? NSScreen.main ?? NSScreen.screens.first else { return }
         let visible = screen.visibleFrame
+        let center = preferredFraction.map { PillLayout.center(fromFraction: $0, in: visible) }
         if state != .listening {
             manualExpand = nil
             lastPromptRecording = false
@@ -225,19 +291,24 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
             promptRecording: appState.promptRecording,
             showEnhanceStreamInPill: appState.showEnhanceStreamInPill
         )
+        if appState.pillTranscriptExpanded != isExpanded { appState.pillTranscriptExpanded = isExpanded }
         let size: CGSize
         if state == .listening {
+            let compact = appState.selection == nil
             size = PillLayout.listeningSize(
                 characters: 0,
                 expanded: isExpanded,
-                compactStream: appState.selection == nil
+                compactStream: compact,
+                caption: compact && appState.dictionaryVoiceTarget == nil
             )
         } else if case .completed(_, let pasted) = state {
             if appState.shouldEvaporateCompletion(pasted: pasted) {
                 size = CGSize(width: 296, height: PillLayout.bar.height)
             } else {
-                size = CGSize(width: 268, height: PillLayout.bar.height)
+                size = PillLayout.completedSize(appState.completionFeedback(pasted: pasted))
             }
+        } else if state == .idle, PillLayout.idleIsWide(appState.modelStatus) {
+            size = CGSize(width: PillLayout.idleWideWidth, height: PillLayout.bar.height)
         } else {
             size = PillLayout.size(for: state ?? .idle)
         }
@@ -272,6 +343,10 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
             : PillLayout.frame(size: PillLayout.canvas, in: visible, center: CGPoint(x: target.midX, y: target.midY))
 
         let offset = CGSize(width: target.midX - canvas.midX, height: canvas.midY - target.midY)
+        if presentation.state != state {
+            appState.pillHovered = false
+            announce(state)
+        }
         let changed = presentation.state != state || presentation.size != size || presentation.expanded != isExpanded
         let currentVisual = visualPanelFrame
         let positionShifted = panel.isVisible && (abs(currentVisual.midX - target.midX) > 2 || abs(currentVisual.midY - target.midY) > 2)
@@ -411,12 +486,14 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         }
         transitionID += 1
         guard let screen = panel.screen else { return }
-        preferredCenter = PillLayout.snappedCenter(frame: frame, visible: screen.visibleFrame)
+        let visible = screen.visibleFrame
+        preferredFraction = PillLayout.fraction(of: PillLayout.snappedCenter(frame: frame, visible: visible), in: visible)
+        followScreen = screen
         moveTask?.cancel()
         moveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(200))
-            guard !Task.isCancelled, let self, let preferredCenter else { return }
-            UserDefaults.standard.set(NSStringFromPoint(preferredCenter), forKey: positionKey)
+            guard !Task.isCancelled, let self, let preferredFraction else { return }
+            UserDefaults.standard.set(NSStringFromPoint(preferredFraction), forKey: positionKey)
             updateVisibility()
         }
     }

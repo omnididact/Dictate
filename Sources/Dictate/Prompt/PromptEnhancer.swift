@@ -6,14 +6,12 @@ enum PromptProvider: String, CaseIterable, Codable, Sendable, Identifiable {
     var name: String { self == .codex ? "Codex" : "Claude Code" }
     var alternate: Self { self == .codex ? .claude : .codex }
 
+    /// Folders searched for the CLIs, in order. Off the main thread this resolves the login shell first (once).
     static var searchPaths: [String] {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let defaults = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin",
-                        "\(home)/.bun/bin", "\(home)/.npm-global/bin", "/usr/bin", "/bin"]
-        let envPaths = (ProcessInfo.processInfo.environment["PATH"] ?? "")
-            .split(separator: ":").filter { $0.hasPrefix("/") }.map(String.init)
-        var seen = Set<String>()
-        return (defaults + envPaths).filter { seen.insert($0).inserted }
+        let shell = Thread.isMainThread ? CLIEnvironment.cachedLoginShell : CLIEnvironment.resolveLoginShell()
+        return CLIEnvironment.searchPaths(home: FileManager.default.homeDirectoryForCurrentUser.path,
+                                          environmentPATH: ProcessInfo.processInfo.environment["PATH"],
+                                          loginShell: shell)
     }
 
     var executable: URL? {
@@ -25,26 +23,188 @@ enum PromptProvider: String, CaseIterable, Codable, Sendable, Identifiable {
         allCases.first { $0.executable != nil } ?? .codex
     }
 
-    static let efforts = ["low", "medium", "high", "xhigh", "max"]
+    /// Effort values each CLI accepts: Codex `model_reasoning_effort`, Claude Code `--effort`.
+    var efforts: [String] {
+        switch self {
+        case .codex: ["minimal", "low", "medium", "high", "xhigh"]
+        case .claude: ["low", "medium", "high", "xhigh", "max"]
+        }
+    }
+
     static let defaultEffort = "low"
+
+    /// `effort` if this provider accepts it, otherwise the default (a stored value may predate a provider change).
+    func validEffort(_ effort: String?) -> String {
+        guard let effort, efforts.contains(effort) else { return Self.defaultEffort }
+        return effort
+    }
+
     var defaultModel: String { self == .codex ? "gpt-6-luna" : "" }
 
     var models: [String] {
         switch self {
-        case .codex: Self.cachedCodexModels() ?? [defaultModel]
+        case .codex: Self.codexModels() ?? [defaultModel]
         case .claude: ["", "haiku", "sonnet", "opus", "fable"]
         }
     }
 
     static func modelName(_ model: String) -> String { model.isEmpty ? "Default" : model }
 
-    private static func cachedCodexModels() -> [String]? {
-        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/models_cache.json")
-        guard let data = try? Data(contentsOf: url),
+    static var codexModelsCacheURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/models_cache.json")
+    }
+
+    private static let modelCacheLock = NSLock()
+    private nonisolated(unsafe) static var modelCache: (url: URL, modified: Date, models: [String]?)?
+
+    /// Codex's listed models, re-read only when the cache file's modification date changes.
+    static func codexModels(cacheURL: URL = codexModelsCacheURL) -> [String]? {
+        guard let modified = (try? FileManager.default.attributesOfItem(atPath: cacheURL.path))?[.modificationDate] as? Date
+        else { return nil }
+        modelCacheLock.lock()
+        defer { modelCacheLock.unlock() }
+        if let modelCache, modelCache.url == cacheURL, modelCache.modified == modified { return modelCache.models }
+        let models = parseCodexModels(try? Data(contentsOf: cacheURL))
+        modelCache = (cacheURL, modified, models)
+        return models
+    }
+
+    private static func parseCodexModels(_ data: Data?) -> [String]? {
+        guard let data,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let models = json["models"] as? [[String: Any]] else { return nil }
         let slugs = models.filter { $0["visibility"] as? String == "list" }.compactMap { $0["slug"] as? String }
         return slugs.isEmpty ? nil : slugs
+    }
+}
+
+/// Where the CLIs and their runtimes (node, bun) live. Apps launched from Finder get launchd's minimal PATH,
+/// so this adds the usual version-manager folders and the login shell's own answer.
+enum CLIEnvironment {
+    struct LoginShell: Equatable, Sendable {
+        var executables: [String]
+        var path: [String]
+    }
+
+    private static let lock = NSLock()
+    private static let resolveLock = NSLock()
+    private nonisolated(unsafe) static var resolved: LoginShell?
+    static let marker = "__DICTATE_CLI__"
+    static let pathMarker = "__DICTATE_PATH__"
+
+    static var cachedLoginShell: LoginShell? {
+        lock.lock()
+        defer { lock.unlock() }
+        return resolved
+    }
+
+    /// Asks the user's login shell (once, at most `timeout` seconds) where the CLIs are and what PATH it uses.
+    /// Blocks: call it off the main thread.
+    @discardableResult
+    static func resolveLoginShell(timeout: TimeInterval = 3) -> LoginShell {
+        resolveLock.lock()
+        defer { resolveLock.unlock() }
+        if let cached = cachedLoginShell { return cached }
+        let result = runLoginShell(timeout: timeout) ?? LoginShell(executables: [], path: [])
+        lock.lock()
+        resolved = result
+        lock.unlock()
+        return result
+    }
+
+    static func searchPaths(home: String, environmentPATH: String?, loginShell: LoginShell?,
+                            fileManager: FileManager = .default) -> [String] {
+        let shellExecutableDirs = (loginShell?.executables ?? []).map {
+            URL(fileURLWithPath: $0).deletingLastPathComponent().path
+        }
+        let wellKnown = ["\(home)/.local/bin", "\(home)/.claude/local", "/opt/homebrew/bin", "/usr/local/bin",
+                         "\(home)/.bun/bin", "\(home)/.volta/bin", "\(home)/.asdf/shims",
+                         "\(home)/.local/share/mise/shims", "\(home)/Library/pnpm", "\(home)/.npm-global/bin"]
+            + nvmBinDirectories(home: home, fileManager: fileManager) + ["/usr/bin", "/bin"]
+        let envPaths = (environmentPATH ?? "").split(separator: ":").map(String.init)
+        return deduplicated(shellExecutableDirs + (loginShell?.path ?? []) + wellKnown + envPaths)
+    }
+
+    /// PATH for a CLI child: the CLI's own folders first, so `#!/usr/bin/env node` finds the node it was installed with.
+    static func childPATH(for executable: URL, searchPaths: [String]) -> String {
+        let linkDir = executable.deletingLastPathComponent().path
+        let realDir = executable.resolvingSymlinksInPath().deletingLastPathComponent().path
+        return deduplicated([realDir, linkDir] + searchPaths).joined(separator: ":")
+    }
+
+    /// `~/.nvm/versions/node/*/bin`, newest version first.
+    static func nvmBinDirectories(home: String, fileManager: FileManager = .default) -> [String] {
+        let root = "\(home)/.nvm/versions/node"
+        guard let names = try? fileManager.contentsOfDirectory(atPath: root) else { return [] }
+        func version(_ name: String) -> [Int] {
+            name.drop { $0 == "v" }.split(separator: ".").map { Int($0) ?? 0 }
+        }
+        return names.filter { !$0.hasPrefix(".") }
+            .sorted { version($0).lexicographicallyPrecedes(version($1)) }
+            .reversed()
+            .map { "\(root)/\($0)/bin" }
+    }
+
+    static func parseLoginShellOutput(_ text: String) -> LoginShell? {
+        guard let start = text.range(of: marker, options: .backwards) else { return nil }
+        var executables: [String] = []
+        var path: [String] = []
+        for raw in text[start.upperBound...].split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix(pathMarker) {
+                path = line.dropFirst(pathMarker.count).split(separator: ":").map(String.init)
+            } else if line.hasPrefix("/") {
+                executables.append(line)
+            }
+        }
+        return LoginShell(executables: executables, path: deduplicated(path))
+    }
+
+    private static func deduplicated(_ paths: [String]) -> [String] {
+        var seen = Set<String>()
+        return paths.filter { $0.hasPrefix("/") && seen.insert($0).inserted }
+    }
+
+    private static func loginShellPath() -> String {
+        let fm = FileManager.default
+        if let shell = ProcessInfo.processInfo.environment["SHELL"], shell.hasPrefix("/"), fm.isExecutableFile(atPath: shell) {
+            return shell
+        }
+        if let entry = getpwuid(getuid()), let raw = entry.pointee.pw_shell {
+            let shell = String(cString: raw)
+            if shell.hasPrefix("/"), fm.isExecutableFile(atPath: shell) { return shell }
+        }
+        return "/bin/zsh"
+    }
+
+    private static func runLoginShell(timeout: TimeInterval) -> LoginShell? {
+        let shell = loginShellPath()
+        let pathExpression = URL(fileURLWithPath: shell).lastPathComponent == "fish" ? "(string join : $PATH)" : "\"$PATH\""
+        let script = "printf '\\n\(marker)\\n'; command -v codex; command -v claude; printf '\(pathMarker)%s\\n' \(pathExpression)"
+        let fm = FileManager.default
+        let file = fm.temporaryDirectory.appendingPathComponent("Dictate-shell-\(UUID().uuidString)")
+        guard fm.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]),
+              let handle = try? FileHandle(forWritingTo: file) else { return nil }
+        defer {
+            try? handle.close()
+            try? fm.removeItem(at: file)
+        }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: shell)
+        process.arguments = ["-l", "-i", "-c", script]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = handle
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        let deadline = Date().addingTimeInterval(timeout)
+        while process.isRunning, Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
+        if process.isRunning {
+            // Interactive shells ignore SIGTERM.
+            kill(process.processIdentifier, SIGKILL)
+            process.waitUntilExit()
+        }
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return parseLoginShellOutput(String(decoding: data, as: UTF8.self))
     }
 }
 
@@ -78,6 +238,18 @@ struct PromptRevision: Codable, Equatable, Sendable {
     let text: String
     let provider: PromptProvider
     let style: PromptStyle
+
+    private enum CodingKeys: String, CodingKey { case text, provider, style }
+}
+
+extension PromptRevision {
+    /// Keeps the rewrite when history was written by a build with a provider or style this one doesn't know.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        text = try container.decode(String.self, forKey: .text)
+        provider = (try? container.decode(String.self, forKey: .provider)).flatMap(PromptProvider.init(rawValue:)) ?? .codex
+        style = (try? container.decode(String.self, forKey: .style)).flatMap(PromptStyle.init(rawValue:)) ?? .general
+    }
 }
 
 struct PromptReview: Equatable, Sendable {
@@ -115,10 +287,31 @@ enum PromptError: LocalizedError, Equatable {
         case .empty: "The prompt is empty."
         }
     }
+
+    /// Only a provider that is missing or failed is worth retrying with the other one. A timeout already used the
+    /// user's patience, and draft problems would fail the same way.
+    var allowsFallback: Bool {
+        switch self {
+        case .missing, .failed, .providerMessage: true
+        case .timeout, .tooLong, .empty, .noClipboardText: false
+        }
+    }
+
+    /// The stderr line most likely to explain a failure: the last one mentioning an error, else the last non-empty one.
+    static func summary(ofStandardError data: Data) -> String? {
+        let text = String(decoding: data.suffix(16_384), as: UTF8.self)
+            .replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+        let lines = text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard let line = lines.last(where: { $0.localizedCaseInsensitiveContains("error") }) ?? lines.last else { return nil }
+        return line.count <= 160 ? line : String(line.prefix(157)) + "…"
+    }
 }
 
 struct PromptEnhancer: Sendable {
     static let maxCharacters = 16_000
+    static let attemptTimeout: Duration = .seconds(45)
     let provider: PromptProvider
     let style: PromptStyle
 
@@ -127,7 +320,7 @@ struct PromptEnhancer: Sendable {
     var effort: String?
 
     private var resolvedModel: String { model ?? provider.defaultModel }
-    private var resolvedEffort: String { effort.flatMap { PromptProvider.efforts.contains($0) ? $0 : nil } ?? PromptProvider.defaultEffort }
+    private var resolvedEffort: String { provider.validEffort(effort) }
 
     func prepare() async {
         guard let executable = provider.executable else { return }
@@ -147,7 +340,7 @@ struct PromptEnhancer: Sendable {
             input = draft
         }
         let output = try await PromptWorker.shared.send(executable: executable, arguments: arguments,
-                                                         input: input, provider: provider, timeout: .seconds(60))
+                                                         input: input, provider: provider, timeout: Self.attemptTimeout)
         return try decode(output)
     }
 

@@ -125,6 +125,9 @@ struct LiquidGlassHarmonicsWaveform: View {
         InnerWaveSpec(color: Color(red: 0.96, green: 0.76, blue: 0.89), cycles: 6.4, speedMul: -1.78, phase: 4.5, ampScale: 0.36, alpha: 0.48, lineWidth: 0.70, ribbonAlpha: 0.03, blur: 2.0)
     ]
 
+    private static let borderBlur: CGFloat = 4.7
+    private static let innerBlur: CGFloat = 2.5
+
     private struct Contour {
         let path: Path
         let xs: [CGFloat]
@@ -136,9 +139,13 @@ struct LiquidGlassHarmonicsWaveform: View {
         let levels = appState.waveformLevels
         let spectrum = appState.audioSpectrum
         let isPrompt = appState.promptRecording
-        let paused = reduceMotion || appState.isMicrophoneMuted
+        // Hold a still frame during silence instead of redrawing at display rate.
+        let silent = Double(spectrum.level) < 0.015
+            && Double(levels.suffix(4).max() ?? 0) < 0.015
+            && fluid.amp < 0.015
+        let paused = reduceMotion || appState.isMicrophoneMuted || silent
 
-        TimelineView(.animation(paused: paused)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: paused)) { timeline in
             Canvas { context, size in
                 if !paused {
                     fluid.step(
@@ -209,7 +216,8 @@ struct LiquidGlassHarmonicsWaveform: View {
         context.drawLayer { layer in
             layer.blendMode = .screen
             let endPt = CGPoint(x: w, y: 0)
-            for b in Self.borders {
+            let outerWidth = CGFloat(1.3 + 0.45 * amp)
+            let strokes: [(path: Path, grad: Gradient)] = Self.borders.map { b in
                 let c = buildContour(
                     w: w, h: h, t: t + b.dt, flowPhase: flowPhase + b.dt * 2.4,
                     low: low, mid: mid, high: high, pitch: pitch, freqMul: b.freqMul, ampMul: b.ampMul
@@ -217,20 +225,24 @@ struct LiquidGlassHarmonicsWaveform: View {
                 let sAlpha = min(0.95, b.alpha * (0.46 + 0.80 * glowIntensity))
                 let grad = spectralGradient(c0: b.c0, c1: isPrompt ? DictateTheme.prompt : b.c1, c2: b.c2, alpha: sAlpha)
                 let fillGrad = spectralGradient(c0: b.c0, c1: b.c1, c2: b.c2, alpha: b.alpha * 0.11 * glowIntensity)
-                let outerWidth = CGFloat(1.3 + 0.45 * amp)
-
                 layer.fill(c.path, with: .linearGradient(fillGrad, startPoint: .zero, endPoint: endPt))
-                layer.drawLayer { blurLayer in
-                    blurLayer.addFilter(.blur(radius: b.blur))
+                return (path: c.path, grad: grad)
+            }
+            // One blur pass for all three glow strokes (their radii were 4.2–5.2).
+            layer.drawLayer { blurLayer in
+                blurLayer.addFilter(.blur(radius: Self.borderBlur))
+                for stroke in strokes {
                     blurLayer.stroke(
-                        c.path,
-                        with: .linearGradient(grad, startPoint: .zero, endPoint: endPt),
+                        stroke.path,
+                        with: .linearGradient(stroke.grad, startPoint: .zero, endPoint: endPt),
                         style: StrokeStyle(lineWidth: outerWidth, lineJoin: .round)
                     )
                 }
+            }
+            for stroke in strokes {
                 layer.stroke(
-                    c.path,
-                    with: .linearGradient(grad, startPoint: .zero, endPoint: endPt),
+                    stroke.path,
+                    with: .linearGradient(stroke.grad, startPoint: .zero, endPoint: endPt),
                     style: StrokeStyle(lineWidth: 0.75, lineJoin: .round)
                 )
             }
@@ -282,6 +294,8 @@ struct LiquidGlassHarmonicsWaveform: View {
             inner.clip(to: primary.path)
             inner.blendMode = .screen
 
+            var lines: [(path: Path, grad: Gradient, width: CGFloat)] = []
+            lines.reserveCapacity(Self.innerWaves.count)
             for wave in Self.innerWaves {
                 let lineAlpha = min(0.95, wave.alpha * (0.34 + 0.66 * amp))
                 let freq = wave.cycles * (0.86 + pitch * 0.36)
@@ -318,18 +332,25 @@ struct LiquidGlassHarmonicsWaveform: View {
                     .init(color: wave.color.opacity(0), location: 1.0)
                 ])
 
-                inner.drawLayer { glowLine in
-                    glowLine.addFilter(.blur(radius: wave.blur))
+                lines.append((path: linePath, grad: lg, width: wave.lineWidth))
+            }
+
+            // One blur pass for all four glow lines (their radii were 2.0–2.8).
+            inner.drawLayer { glowLine in
+                glowLine.addFilter(.blur(radius: Self.innerBlur))
+                for line in lines {
                     glowLine.stroke(
-                        linePath,
-                        with: .linearGradient(lg, startPoint: .zero, endPoint: endPt),
-                        style: StrokeStyle(lineWidth: wave.lineWidth * 1.35, lineCap: .round, lineJoin: .round)
+                        line.path,
+                        with: .linearGradient(line.grad, startPoint: .zero, endPoint: endPt),
+                        style: StrokeStyle(lineWidth: line.width * 1.35, lineCap: .round, lineJoin: .round)
                     )
                 }
+            }
+            for line in lines {
                 inner.stroke(
-                    linePath,
-                    with: .linearGradient(lg, startPoint: .zero, endPoint: endPt),
-                    style: StrokeStyle(lineWidth: wave.lineWidth, lineCap: .round, lineJoin: .round)
+                    line.path,
+                    with: .linearGradient(line.grad, startPoint: .zero, endPoint: endPt),
+                    style: StrokeStyle(lineWidth: line.width, lineCap: .round, lineJoin: .round)
                 )
             }
         }

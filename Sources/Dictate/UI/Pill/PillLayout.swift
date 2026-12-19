@@ -4,6 +4,9 @@ enum PillLayout {
     static let canvas = CGSize(width: 392, height: 248)
     static let bar = CGSize(width: 308, height: 44)
     static let glowMargin: CGFloat = 36
+    /// Extra height for the "→ App · Field" line under the compact listening bar.
+    static let captionHeight: CGFloat = 16
+    static let idleWideWidth: CGFloat = 268
     static var hostedCanvas: CGSize {
         CGSize(width: canvas.width + glowMargin * 2, height: canvas.height + glowMargin * 2)
     }
@@ -17,6 +20,7 @@ enum PillLayout {
         case .completed: width = 268
         case .microphonePermission: width = 252
         case .error(let message):
+            if message.count > 80 { return CGSize(width: canvas.width, height: 68) }
             return CGSize(width: bar.width, height: message.count > 28 ? 52 : bar.height)
         case .enhancing: width = 272
         case .promptReview: return canvas
@@ -27,12 +31,45 @@ enum PillLayout {
     static func listeningSize(
         characters: Int,
         expanded: Bool,
-        compactStream: Bool = false
+        compactStream: Bool = false,
+        caption: Bool = false
     ) -> CGSize {
         if expanded { return CGSize(width: canvas.width, height: 162) }
-        if compactStream { return CGSize(width: 296, height: bar.height) }
+        if compactStream { return CGSize(width: 296, height: bar.height + (caption ? captionHeight : 0)) }
         let width: CGFloat = characters > 0 ? canvas.width : 368
         return CGSize(width: width, height: bar.height)
+    }
+
+    /// The idle pill widens to spell out model download, loading and failure states.
+    static func idleIsWide(_ status: ModelStatus) -> Bool {
+        switch status {
+        case .downloading, .loading, .error: true
+        case .ready, .standby: false
+        }
+    }
+
+    static func completedSize(_ completion: PillCompletion) -> CGSize {
+        switch completion {
+        case .failed: CGSize(width: 360, height: 58)
+        case .pasted(undoable: true): CGSize(width: 252, height: bar.height)
+        case .pasted, .copied, .practice: CGSize(width: 268, height: bar.height)
+        }
+    }
+
+    /// Converts a pill center to a position relative to the screen's visible frame (0...1 on each axis).
+    static func fraction(of center: CGPoint, in visible: CGRect) -> CGPoint {
+        guard visible.width > 0, visible.height > 0 else { return CGPoint(x: 0.5, y: 0) }
+        return CGPoint(
+            x: min(1, max(0, (center.x - visible.minX) / visible.width)),
+            y: min(1, max(0, (center.y - visible.minY) / visible.height))
+        )
+    }
+
+    static func center(fromFraction fraction: CGPoint, in visible: CGRect) -> CGPoint {
+        CGPoint(
+            x: visible.minX + min(1, max(0, fraction.x)) * visible.width,
+            y: visible.minY + min(1, max(0, fraction.y)) * visible.height
+        )
     }
 
     static func snappedCenter(frame: CGRect, visible: CGRect) -> CGPoint {

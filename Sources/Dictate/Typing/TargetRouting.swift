@@ -226,6 +226,9 @@ final class FocusTracker {
         startedAt = .now
 
         if let pid = initialPID ?? TextInjector.frontmostExternalApplication?.processIdentifier {
+            InputFieldResolver.enableAccessibility(
+                for: pid, bundleIdentifier: NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+            )
             attachAXObserver(for: pid)
         }
 
@@ -308,10 +311,12 @@ final class FocusTracker {
         let pid = frontmost.processIdentifier
         let appChanged = (pid != lastPID)
         if appChanged || observedPID != pid {
+            InputFieldResolver.enableAccessibility(for: pid, bundleIdentifier: frontmost.bundleIdentifier)
             attachAXObserver(for: pid)
         }
 
         let focused = TextInjector.isAccessibilityGranted ? LiveTyper.focusedElement(in: pid) : nil
+        if !force, !appChanged, DictationTarget.sameElement(focused, lastElement) { return }
         let isSecure = focused.map(InputFieldResolver.isSecureElement) ?? false
         let hasTextInput = focused.map { InputFieldResolver.isAlreadyTextInput($0) && !isSecure } ?? false
         let elementChanged = !InputFieldResolver.isSameLogicalField(focused, lastElement)

@@ -3,9 +3,10 @@ import ServiceManagement
 
 extension AppState {
     var launchAtLogin: Bool {
-        get { SMAppService.mainApp.status == .enabled }
+        get { launchAtLoginEnabled }
         set {
             launchAtLoginError = nil
+            var failure: (any Error)?
             do {
                 if newValue {
                     try SMAppService.mainApp.register()
@@ -13,20 +14,57 @@ extension AppState {
                     try SMAppService.mainApp.unregister()
                 }
             } catch {
-                launchAtLoginError = "Move Dictate to Applications to enable launch at login."
+                failure = error
             }
+            refreshLaunchAtLogin(failure: failure)
         }
+    }
+
+    var launchAtLoginNeedsApproval: Bool {
+        SMAppService.mainApp.status == .requiresApproval
+    }
+
+    func refreshLaunchAtLogin(failure: (any Error)? = nil) {
+        let status = SMAppService.mainApp.status
+        launchAtLoginEnabled = status == .enabled
+        if status == .requiresApproval {
+            launchAtLoginError = "Allow Dictate in System Settings › General › Login Items."
+        } else if let failure {
+            let path = Bundle.main.bundleURL.path
+            let inApplications = path.hasPrefix("/Applications/")
+                || path.hasPrefix(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path + "/")
+            launchAtLoginError = inApplications
+                ? "Couldn’t change Open at login: \(failure.localizedDescription)"
+                : "Move Dictate to the Applications folder to open it at login."
+        } else if status == .enabled {
+            launchAtLoginError = nil
+        }
+    }
+
+    func openLoginItemsSettings() {
+        SMAppService.openSystemSettingsLoginItems()
     }
 
     func refreshSystemState() {
         availableInputs = AudioRecorder.availableInputDevices()
-        isAccessibilityGranted = TextInjector.isAccessibilityGranted
-        hasAutoPastePermission = TextInjector.canAutoPaste
+        refreshAccessibilityStatus()
         availablePromptProviders = Set(PromptProvider.allCases.filter { $0.executable != nil })
         if dictationState == .microphonePermission && isMicrophoneAuthorized() {
             dictationState = .idle
         }
+        refreshLaunchAtLogin()
+        if autoPaste && !hasAutoPastePermission && accessibilityPollTask == nil {
+            watchAccessibility(every: .seconds(5), attempts: 24)
+        }
         onMenuBarNeedsUpdate?()
+    }
+
+    /// Cheap re-check of the Accessibility and event-posting permissions.
+    func refreshAccessibilityStatus() {
+        let granted = TextInjector.isAccessibilityGranted
+        let canPaste = TextInjector.canAutoPaste
+        if isAccessibilityGranted != granted { isAccessibilityGranted = granted }
+        if hasAutoPastePermission != canPaste { hasAutoPastePermission = canPaste }
     }
 
     func requestMicrophonePermission() {
@@ -46,6 +84,20 @@ extension AppState {
         NSWorkspace.shared.open(url)
     }
 
+    /// The pill's "Allow microphone" action: ask macOS if it hasn't asked yet, otherwise open Settings.
+    func fixMicrophonePermission() {
+        if AudioRecorder.microphoneAuthorization == .notDetermined {
+            requestMicrophonePermission()
+        } else {
+            openMicrophoneSettings()
+        }
+    }
+
+    func dismissMicrophonePrompt() {
+        guard dictationState == .microphonePermission else { return }
+        dictationState = .idle
+    }
+
     func revealModelInFinder() {
         let url = URL(fileURLWithPath: modelPath)
         let fm = FileManager.default
@@ -61,16 +113,24 @@ extension AppState {
 
     func requestAccessibility() {
         TextInjector.requestAccessibilityPrompt()
+        watchAccessibility(every: .seconds(1), attempts: 30)
+    }
+
+    /// Opens Privacy & Security › Accessibility and watches for the switch to turn on.
+    func openAccessibilitySettings() {
+        TextInjector.openAccessibilitySettings()
+        watchAccessibility(every: .seconds(1), attempts: 60)
+    }
+
+    private func watchAccessibility(every interval: Duration, attempts: Int) {
         accessibilityPollTask?.cancel()
         accessibilityPollTask = Task { [weak self] in
-            for _ in 0..<30 {
-                try? await Task.sleep(for: .seconds(1))
+            defer { if !Task.isCancelled { self?.accessibilityPollTask = nil } }
+            for _ in 0..<attempts {
+                try? await Task.sleep(for: interval)
                 guard !Task.isCancelled, let self else { return }
-                let granted = TextInjector.isAccessibilityGranted
-                let canPaste = TextInjector.canAutoPaste
-                if isAccessibilityGranted != granted { isAccessibilityGranted = granted }
-                if hasAutoPastePermission != canPaste { hasAutoPastePermission = canPaste }
-                if granted && canPaste {
+                refreshAccessibilityStatus()
+                if isAccessibilityGranted && hasAutoPastePermission {
                     onMenuBarNeedsUpdate?()
                     return
                 }

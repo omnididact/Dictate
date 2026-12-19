@@ -21,10 +21,10 @@ struct MenuBarPopoverView: View {
         case .idle, .completed, .promptReview:
             switch appState.modelStatus {
             case .downloading(let progress): return "Downloading model · \(Int(progress * 100))%"
-            case .ready: return "Ready · Parakeet"
-            case .loading: return "Waking model…"
-            case .standby: return "Standby · Local"
-            case .error: return "Model error"
+            case .ready: return "Ready"
+            case .loading: return "Loading voice model…"
+            case .standby: return "Ready · model loads when you start"
+            case .error: return appState.modelDownloadError != nil ? "Model download failed" : "Voice model error"
             }
         }
     }
@@ -64,7 +64,7 @@ struct MenuBarPopoverView: View {
                             .shadow(color: statusColor.opacity(0.65), radius: 3)
                         Text(statusText)
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.60))
+                            .foregroundStyle(.white.opacity(0.66))
                     }
                 }
                 Spacer(minLength: 0)
@@ -72,6 +72,26 @@ struct MenuBarPopoverView: View {
             .padding(.horizontal, 8)
             .padding(.top, 6)
             .padding(.bottom, 8)
+
+            if appState.autoPaste && !appState.hasAutoPastePermission {
+                accessibilityWarning
+            }
+            if let version = Updates.reminder.availableVersion {
+                MenuBarRowButton(symbol: "arrow.down.circle.fill", title: "Update to Dictate \(version)", badge: "New") {
+                    onClose()
+                    Updates.showAvailableUpdate()
+                }
+            }
+            if case .error = appState.modelStatus {
+                MenuBarRowButton(
+                    symbol: "arrow.clockwise",
+                    title: appState.modelDownloadError != nil ? "Retry model download"
+                        : appState.canRedownloadModel ? "Download voice model again" : "Reload voice model"
+                ) {
+                    onClose()
+                    if appState.canRedownloadModel { appState.redownloadModel() } else { appState.loadAndWarmModel() }
+                }
+            }
 
             let isListening = appState.dictationState == .listening
             MenuBarRowButton(
@@ -108,20 +128,28 @@ struct MenuBarPopoverView: View {
                 MenuBarRowButton(
                     symbol: "arrow.uturn.backward",
                     title: "Undo last paste",
-                    trailing: "Right ⌥⌫"
+                    trailing: appState.shortcut.undoLabel
                 ) {
                     onClose()
                     appState.undoLastDictation()
                 }
             }
 
-            MenuBarRowButton(
-                symbol: "waveform",
-                title: "Output",
-                badge: shortOutputLabel(appState.outputMode)
-            ) {
-                cycleOutputMode()
+            Menu {
+                Picker("Output", selection: $appState.outputMode) {
+                    ForEach(DictationOutputMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                MenuBarRowLabel(symbol: "waveform", title: "Output", badge: shortOutputLabel(appState.outputMode))
             }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityLabel("Output: \(appState.outputMode.label)")
 
             menuDivider
 
@@ -187,10 +215,63 @@ struct MenuBarPopoverView: View {
         }
     }
 
-    private func cycleOutputMode() {
-        let all = DictationOutputMode.allCases
-        guard let idx = all.firstIndex(of: appState.outputMode) else { return }
-        appState.outputMode = all[(idx + 1) % all.count]
+    private var accessibilityWarning: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(DictateTheme.attention)
+            Text("Typing disabled — grant Accessibility")
+                .font(.system(size: 11.5))
+                .foregroundStyle(.white.opacity(0.9))
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button("Fix") {
+                onClose()
+                appState.openAccessibilitySettings()
+            }
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(DictateTheme.attention.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .padding(.bottom, 4)
+    }
+}
+
+private struct MenuBarRowLabel: View {
+    let symbol: String
+    let title: String
+    let badge: String
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: symbol)
+                .resizable()
+                .scaledToFit()
+                .symbolRenderingMode(.monochrome)
+                .fontWeight(.medium)
+                .frame(width: 13, height: 13)
+                .foregroundStyle(.white.opacity(0.78))
+            Text(title)
+                .font(.system(size: 12.5, weight: .regular))
+                .foregroundStyle(.white.opacity(0.92))
+            Spacer(minLength: 6)
+            Text(badge)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(DictateTheme.processing)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 8.5, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.62))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(hovered ? Color.white.opacity(0.11) : .clear)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
     }
 }
 
@@ -228,7 +309,7 @@ private struct MenuBarRowButton: View {
                 } else if let trailing {
                     Text(trailing)
                         .font(.system(size: 11, weight: .regular))
-                        .foregroundStyle(.white.opacity(0.46))
+                        .foregroundStyle(.white.opacity(0.62))
                         .monospacedDigit()
                 }
             }

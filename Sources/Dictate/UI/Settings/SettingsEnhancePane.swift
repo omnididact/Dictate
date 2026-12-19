@@ -3,7 +3,7 @@ import SwiftUI
 extension SettingsWindowView {
     var enhancePane: some View {
         VStack(alignment: .leading, spacing: 14) {
-            paneHeader("AI enhance")
+            paneHeader("Enhance prompt")
 
             sectionHeader("Provider")
             SettingsGroup {
@@ -11,8 +11,9 @@ extension SettingsWindowView {
                     Text("Provider")
                     Spacer()
                     Picker("", selection: $appState.promptProvider) {
-                        ForEach(PromptProvider.allCases) {
-                            Text($0.name).tag($0)
+                        ForEach(PromptProvider.allCases) { provider in
+                            Text(appState.availablePromptProviders.contains(provider) ? provider.name : "\(provider.name) (not installed)")
+                                .tag(provider)
                         }
                     }
                     .labelsHidden()
@@ -31,7 +32,7 @@ extension SettingsWindowView {
                     Text("Effort")
                     Spacer()
                     Picker("", selection: $appState.promptEffort) {
-                        ForEach(PromptProvider.efforts, id: \.self) { Text($0).tag($0) }
+                        ForEach(appState.promptEffortChoices, id: \.self) { Text($0).tag($0) }
                     }
                     .labelsHidden()
                     .fixedSize()
@@ -50,7 +51,7 @@ extension SettingsWindowView {
                     Text("Shortcuts")
                     Spacer()
                     HStack(spacing: 5) {
-                        Text("Right ⌥ + Right ⌘")
+                        Text(appState.shortcut.enhanceLabel)
                             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.84))
                             .padding(.horizontal, 7)
@@ -58,7 +59,7 @@ extension SettingsWindowView {
                             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         Text("or")
                             .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.42))
+                            .foregroundStyle(.white.opacity(0.62))
                         Text(DictationKeyboard.promptShortcut)
                             .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(.white.opacity(0.84))

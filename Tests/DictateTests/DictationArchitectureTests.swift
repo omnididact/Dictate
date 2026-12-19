@@ -306,7 +306,9 @@ struct DictationArchitectureTests {
         let session = DictationSession(
             audio: audio,
             transcriber: transcriber,
-            previewInterval: .milliseconds(30),
+            // Two idle ticks settle the preview, so the interval must comfortably exceed the time this
+            // test takes to append the next audio; a short one races a loaded CI machine.
+            previewInterval: .milliseconds(200),
             idleUnloadDelay: nil
         )
         session.warmUp()
@@ -319,25 +321,25 @@ struct DictationArchitectureTests {
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: formatting))
 
         audio.append(value: 0, count: 8_000)
-        try await Task.sleep(for: .milliseconds(90))
+        try await Task.sleep(for: .milliseconds(500))
         #expect(await transcriber.transcriptions == 0)
 
         audio.append(value: 0.2, count: 8_000)
-        for _ in 0..<20 {
+        for _ in 0..<100 {
             if await transcriber.transcriptions == 1 { break }
-            try await Task.sleep(for: .milliseconds(15))
+            try await Task.sleep(for: .milliseconds(10))
         }
         #expect(await transcriber.transcriptions == 1)
 
         audio.append(value: 0, count: 8_000)
-        for _ in 0..<20 {
+        for _ in 0..<100 {
             if await transcriber.transcriptions == 2 { break }
-            try await Task.sleep(for: .milliseconds(15))
+            try await Task.sleep(for: .milliseconds(10))
         }
         #expect(await transcriber.transcriptions == 2)
 
         audio.append(value: 0, count: 8_000)
-        try await Task.sleep(for: .milliseconds(90))
+        try await Task.sleep(for: .milliseconds(500))
         #expect(await transcriber.transcriptions == 2)
 
         session.cancel()

@@ -55,10 +55,12 @@ struct PrismaticUnderShadowGlow: View {
         let spectrum = appState.audioSpectrum
         let isPrompt = appState.promptRecording
         let paused = reduceMotion || activity <= 0.01
+        // Audio-reactive while listening; a slow idle drift is enough while waiting on transcription or enhancement.
+        let frameInterval = state == .listening ? 1.0 / 30.0 : 1.0 / 15.0
 
         Group {
             if activity > 0.01 {
-                TimelineView(.animation(paused: paused)) { timeline in
+                TimelineView(.animation(minimumInterval: frameInterval, paused: paused)) { timeline in
                     Canvas { context, canvasSize in
                         if !paused {
                             fluid.step(now: timeline.date.timeIntervalSinceReferenceDate, spectrum: spectrum)

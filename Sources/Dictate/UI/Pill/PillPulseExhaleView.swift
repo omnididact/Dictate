@@ -4,6 +4,8 @@ struct PillPulseExhaleView: View {
     let pillSize: CGSize
     @State private var startedAt: TimeInterval = Date.timeIntervalSinceReferenceDate
     @State private var motes: [Mote]
+    @State private var finished = false
+    @State private var staticOpacity = 1.0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let duration: Double = 0.46
@@ -122,19 +124,36 @@ struct PillPulseExhaleView: View {
         let totalW = pillSize.width + PillLayout.glowMargin * 2
         let totalH = pillSize.height + PillLayout.glowMargin * 2
 
-        TimelineView(.animation(paused: reduceMotion)) { timeline in
-            let elapsed = reduceMotion ? 0.16 : max(0.0, timeline.date.timeIntervalSinceReferenceDate - startedAt)
-            let p = min(1.0, elapsed / Self.duration)
+        Group {
+            if reduceMotion {
+                // A plain check that fades out; no particles.
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(DictateTheme.success)
+                    .opacity(staticOpacity)
+            } else {
+                TimelineView(.animation(paused: finished)) { timeline in
+                    let elapsed = max(0.0, timeline.date.timeIntervalSinceReferenceDate - startedAt)
+                    let p = min(1.0, elapsed / Self.duration)
 
-            Canvas { context, size in
-                let cx = size.width * 0.5
-                let cy = size.height * 0.5
-                drawEvaporation(context: &context, cx: cx, cy: cy, p: p)
+                    Canvas { context, size in
+                        let cx = size.width * 0.5
+                        let cy = size.height * 0.5
+                        drawEvaporation(context: &context, cx: cx, cy: cy, p: p)
+                    }
+                }
             }
         }
         .frame(width: totalW, height: totalH)
         .onAppear {
             startedAt = Date.timeIntervalSinceReferenceDate
+            if reduceMotion {
+                withAnimation(.easeOut(duration: 0.35).delay(0.25)) { staticOpacity = 0 }
+            }
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(Self.duration + 0.05))
+            finished = true
         }
         .accessibilityHidden(true)
     }
@@ -168,7 +187,6 @@ struct PillPulseExhaleView: View {
             }
         }
 
-        guard !reduceMotion else { return }
         context.drawLayer { layer in
             layer.blendMode = .screen
             for m in motes {

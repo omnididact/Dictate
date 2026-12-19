@@ -3,6 +3,20 @@ import Foundation
 import Observation
 import ServiceManagement
 
+/// What live typing is doing right now, for the pill to show.
+/// Set by the live-typing code, read by the UI.
+enum LiveTypingStatus: Equatable, Sendable {
+    /// Not recording, or not in Stream live mode.
+    case inactive
+    /// Text is reaching the target field.
+    case typing
+    /// No text field to type into; the text will be copied on stop.
+    case noTarget
+    /// The target stopped accepting text (focus moved, field re-rendered, write failed).
+    /// New text is held and delivered on stop.
+    case stalled
+}
+
 @Observable
 @MainActor
 final class AppState {
@@ -23,6 +37,21 @@ final class AppState {
     var isTargetLocked = false
     var isTargetInBackground = false
     var liveBufferNotice = false
+    // `liveTypingStatus` is derived in AppState+LiveTyping from these and the recording state.
+    var liveTyperHealth: LiveTyperHealth?
+    /// A focus change that arrived during a live-typing handoff, handled when it finishes.
+    var pendingFocusEvent: FocusChangeEvent?
+    /// Removes live text when prompt mode turns on mid-recording; awaited before typing resumes.
+    var promptRevertTask: Task<Void, Never>?
+    var launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
+    /// True while onboarding's "Try it" step is on screen, so the pill treats that dictation as practice.
+    var practiceDictationActive = false
+    /// Mirrors whether the pill's live transcript drawer is open (set by the pill controller).
+    var pillTranscriptExpanded = false
+    /// A dictation asked for while the previous one was still transcribing; it starts as soon as that ends.
+    var pendingStart: PendingStart?
+    /// The running `session.finish()`; Escape cancels it while the state is `.transcribing`.
+    var finishTask: Task<Void, Never>?
     var lastDelivery: TextInjector.Delivery?
     var modelDownloadProgress: Double?
     var modelDownloadError: String?
@@ -319,7 +348,7 @@ final class AppState {
         self.autoHidePillWhenIdle = defaults.object(forKey: Keys.autoHidePill) as? Bool ?? false
         self.livePreviewEnabled = defaults.object(forKey: Keys.livePreviewEnabled) as? Bool ?? true
         let savedUnload = defaults.object(forKey: Keys.idleUnloadSeconds) as? Int
-        self.idleUnloadOption = savedUnload.flatMap(IdleUnloadOption.init(rawValue:)) ?? .fiveMinutes
+        self.idleUnloadOption = savedUnload.flatMap(IdleUnloadOption.init(rawValue:)) ?? .thirtyMinutes
         self.selectedInputUID = defaults.string(forKey: Keys.selectedInputUID)
         let savedCalibratedDB = defaults.object(forKey: Keys.calibratedVoiceDB) as? Double
         self.calibratedVoiceDB = savedCalibratedDB
@@ -330,18 +359,7 @@ final class AppState {
             self.proximityMode = savedProximity ?? .balanced
         }
 
-        if useFileHistoryStorage,
-           let fileData = try? Data(contentsOf: Self.historyFileURL),
-           let decoded = try? JSONDecoder().decode([TranscriptionEntry].self, from: fileData) {
-            self.history = decoded
-        } else if let data = defaults.data(forKey: Keys.history),
-                  let decoded = try? JSONDecoder().decode([TranscriptionEntry].self, from: data) {
-            self.history = decoded
-            if useFileHistoryStorage {
-                saveHistory()
-                defaults.removeObject(forKey: Keys.history)
-            }
-        }
+        self.history = Self.loadHistory(defaults: defaults, fromFile: useFileHistoryStorage)
 
         self.session.livePreviewEnabled = self.livePreviewEnabled
         self.session.streamingCommitMode = self.streamingCommitMode
@@ -381,7 +399,13 @@ final class AppState {
             guard let self, dictationState == .listening else { return }
             stopAndTranscribe()
         }
-        session.onPreviewChanged = { [weak self] in self?.onPillVisibilityNeedsUpdate?() }
+        keyboard.onShortcutDown = { [weak self] in self?.session.prewarm() }
+        keyboard.onSystemSuspend = { [weak self] in self?.handleSystemSuspend() }
+        keyboard.onUndoInvalidated = { [weak self] in self?.invalidateUndo() }
+        session.onPreviewChanged = { [weak self] in
+            guard let self, pillTranscriptExpanded else { return }
+            onPillVisibilityNeedsUpdate?()
+        }
         keyboard.onAction = { [weak self] action in
             guard let self else { return false }
             switch action {
