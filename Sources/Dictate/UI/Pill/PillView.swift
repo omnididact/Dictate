@@ -370,46 +370,59 @@ struct PillView: View {
     /// One line under the compact listening bar saying where the words are going.
     private var listeningCaption: some View {
         let info = listeningCaptionInfo
-        return Text(verbatim: info.text)
-            .font(.system(size: 10.5, weight: .medium))
-            .lineLimit(1)
-            .truncationMode(.tail)
-            .minimumScaleFactor(0.85)
-            .foregroundStyle(info.color)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.leading, Self.edgeInset + Self.buttonSize + Self.sectionGap)
-            .padding(.trailing, Self.edgeInset)
-            .accessibilityLabel(info.text)
+        return HStack(spacing: 4) {
+            if let icon = info.appIcon {
+                Image(nsImage: icon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 13, height: 13)
+                    .accessibilityHidden(true)
+            }
+            Text(verbatim: info.text)
+                .font(.system(size: 10.5, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .minimumScaleFactor(0.85)
+                .foregroundStyle(info.color)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, Self.edgeInset + Self.buttonSize + Self.sectionGap)
+        .padding(.trailing, Self.edgeInset)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(info.appIcon == nil ? info.text : "Typing into \(info.text)")
     }
 
-    private var listeningCaptionInfo: (text: String, color: Color) {
+    private var listeningCaptionInfo: (text: String, color: Color, appIcon: NSImage?) {
         let muted = Color.white.opacity(0.62)
         if appState.modelStatus == .loading {
-            return ("Loading model… keep talking", DictateTheme.processing)
+            return ("Loading model… keep talking", DictateTheme.processing, nil)
         }
         if appState.promptRecording {
-            return ("Prompt draft · you review it before it’s inserted", DictateTheme.prompt)
+            return ("Prompt draft · you review it before it’s inserted", DictateTheme.prompt, nil)
         }
         if !appState.autoPaste {
-            return ("Copy only · text goes to the clipboard", muted)
+            return ("Copy only · text goes to the clipboard", muted, nil)
         }
         switch appState.liveTypingStatus {
         case .stalled:
-            return ("Not typing — click a text field (text will be copied)", DictateTheme.attention)
+            return ("Not typing — click a text field (text will be copied)", DictateTheme.attention, nil)
         case .noTarget:
-            return ("No text field — will copy on stop", DictateTheme.attention)
+            return ("No text field — will copy on stop", DictateTheme.attention, nil)
         case .typing, .inactive:
             break
         }
         if let target = appState.activeTarget {
             let field = target.fieldLabel.flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
             let lock = appState.isTargetLocked ? " (locked)" : ""
-            return ("→ \(target.appName)\(field)\(lock)", muted)
+            if let icon = AppIconCache.icon(for: target.pid) {
+                return ("\(target.appName)\(field)\(lock)", muted, icon)
+            }
+            return ("→ \(target.appName)\(field)\(lock)", muted, nil)
         }
         if appState.outputMode == .streamLive {
-            return ("Click a text field to type into it", muted)
+            return ("Click a text field to type into it", muted, nil)
         }
-        return ("Pastes into the focused field when you stop", muted)
+        return ("Pastes into the focused field when you stop", muted, nil)
     }
 
     private var hairlineDivider: some View {
@@ -737,5 +750,19 @@ private struct RecordingTime: View {
             .monospacedDigit()
             .foregroundStyle(.white.opacity(0.65))
             .fixedSize()
+    }
+}
+
+/// Small app icons for the pill's destination line, kept per process so redraws don't refetch them.
+@MainActor
+enum AppIconCache {
+    private static var icons: [pid_t: NSImage] = [:]
+
+    static func icon(for pid: pid_t) -> NSImage? {
+        if let icon = icons[pid] { return icon }
+        guard let app = NSRunningApplication(processIdentifier: pid), let icon = app.icon else { return nil }
+        if icons.count > 32 { icons.removeAll() }
+        icons[pid] = icon
+        return icon
     }
 }
