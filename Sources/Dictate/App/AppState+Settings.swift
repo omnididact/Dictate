@@ -5,6 +5,8 @@ enum IdleUnloadOption: Int, CaseIterable, Identifiable, Sendable {
     case oneMinute = 60
     case fiveMinutes = 300
     case fifteenMinutes = 900
+    case thirtyMinutes = 1800
+    case oneHour = 3600
 
     var id: Int { rawValue }
 
@@ -14,6 +16,8 @@ enum IdleUnloadOption: Int, CaseIterable, Identifiable, Sendable {
         case .oneMinute: return "1 min"
         case .fiveMinutes: return "5 min"
         case .fifteenMinutes: return "15 min"
+        case .thirtyMinutes: return "30 min"
+        case .oneHour: return "1 hour"
         }
     }
 
@@ -178,5 +182,31 @@ extension AppState {
 
     func updateSpaceMute() {
         keyboard.configureSpaceMute(enabled: spaceMuteEnabled, accessibilityGranted: TextInjector.isAccessibilityGranted)
+    }
+}
+
+/// Builds before the bundle ID became io.github.omnididact.Dictate kept their settings under com.local.Dictate.
+/// Privacy grants (Accessibility, Microphone) belong to the old ID and can't be carried over.
+enum LegacyDefaultsMigration {
+    static let legacyDomain = "com.local.Dictate"
+    static let migratedKey = "dictate.migratedLegacyDefaults"
+    private static let onboardingKey = "dictate.onboarding.seenWelcome"
+    private static let otherKeys: Set<String> = ["SUAutomaticallyUpdate"]
+
+    static func runIfNeeded() {
+        run(legacy: UserDefaults.standard.persistentDomain(forName: legacyDomain), into: .standard)
+    }
+
+    /// Copies Dictate's settings across once, unless this install was already set up. Returns the keys copied.
+    @discardableResult
+    static func run(legacy: [String: Any]?, into defaults: UserDefaults) -> [String] {
+        guard !defaults.bool(forKey: migratedKey) else { return [] }
+        defaults.set(true, forKey: migratedKey)
+        guard let legacy, defaults.object(forKey: onboardingKey) == nil else { return [] }
+        let keys = legacy.keys
+            .filter { ($0.hasPrefix("dictate.") || otherKeys.contains($0)) && defaults.object(forKey: $0) == nil }
+            .sorted()
+        for key in keys { defaults.set(legacy[key], forKey: key) }
+        return keys
     }
 }

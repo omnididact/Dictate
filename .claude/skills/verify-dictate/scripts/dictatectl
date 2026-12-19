@@ -37,8 +37,10 @@ cmd_launch() {
         for _ in {1..20}; do [[ -z "$(dictate_pids)" ]] && break; sleep 0.25; done
         [[ -z "$(dictate_pids)" ]] || die "could not quit the running Dictate; quit it yourself and retry"
     fi
-    [[ -f "$DATA/history.json" ]] && cp "$DATA/history.json" "$STATE/history.json.bak"
-    defaults export "$BUNDLE_ID" "$STATE/defaults.plist" 2>/dev/null || true
+    rm -f "$STATE/history.json.bak" "$STATE/defaults.plist" "$STATE/no-history" "$STATE/no-defaults"
+    if [[ -f "$DATA/history.json" ]]; then cp "$DATA/history.json" "$STATE/history.json.bak"; else touch "$STATE/no-history"; fi
+    if defaults read "$BUNDLE_ID" >/dev/null 2>&1 && defaults export "$BUNDLE_ID" "$STATE/defaults.plist" 2>/dev/null; then :
+    else rm -f "$STATE/defaults.plist"; touch "$STATE/no-defaults"; fi
 
     open -n "$APP"
     for _ in {1..40}; do [[ -n "$(dictate_pids)" ]] && break; sleep 0.25; done
@@ -119,11 +121,14 @@ cmd_cleanup() {
             osascript -e "tell application id \"com.apple.TextEdit\" to close (every document whose name is \"$name\") saving no" >/dev/null 2>&1 || true
         done < "$STATE/targets"
     fi
-    [[ -f "$STATE/history.json.bak" ]] && cp "$STATE/history.json.bak" "$DATA/history.json"
-    if [[ -f "$STATE/defaults.plist" ]]; then defaults delete "$BUNDLE_ID" 2>/dev/null || true; defaults import "$BUNDLE_ID" "$STATE/defaults.plist"; fi
+    if [[ -f "$STATE/history.json.bak" ]]; then cp "$STATE/history.json.bak" "$DATA/history.json"
+    elif [[ -f "$STATE/no-history" ]]; then rm -f "$DATA/history.json"; fi
+    if [[ -f "$STATE/defaults.plist" ]]; then defaults delete "$BUNDLE_ID" 2>/dev/null || true; defaults import "$BUNDLE_ID" "$STATE/defaults.plist"
+    elif [[ -f "$STATE/no-defaults" ]]; then defaults delete "$BUNDLE_ID" 2>/dev/null || true; fi
     [[ -f "$STATE/relaunch" ]] && open "$(cat "$STATE/relaunch")"
     local run=""; [[ -f "$STATE/run" ]] && run="$(cat "$STATE/run")"
-    rm -f "$STATE/pid" "$STATE/run" "$STATE/targets" "$STATE/relaunch" "$STATE/history.json.bak" "$STATE/defaults.plist"
+    rm -f "$STATE/pid" "$STATE/run" "$STATE/targets" "$STATE/relaunch" "$STATE/history.json.bak" "$STATE/defaults.plist" \
+        "$STATE/no-history" "$STATE/no-defaults"
     echo "cleaned up; evidence kept at ${run:-$ART_ROOT}"
 }
 

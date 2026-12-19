@@ -9,6 +9,7 @@ struct PromptReviewView: View {
     private var actionTitle: String {
         if appState.selection != nil { return review.isDraft ? "Enhance" : appState.autoPaste ? "Replace" : "Copy" }
         if review.isDraft { return "Enhance with \(appState.promptProvider.name)" }
+        if review.failure != nil { return appState.autoPaste ? "Insert original" : "Copy original" }
         return appState.autoPaste ? "Insert" : "Copy"
     }
 
@@ -20,14 +21,17 @@ struct PromptReviewView: View {
                     .fixedSize()
                 badgeMenu("\(appState.promptProvider.name) · \(PromptProvider.modelName(appState.promptModel))") {
                     Picker("Provider", selection: retrying(\.promptProvider)) {
-                        ForEach(PromptProvider.allCases) { Text($0.name).tag($0) }
+                        ForEach(PromptProvider.allCases) { provider in
+                            Text(appState.availablePromptProviders.contains(provider) ? provider.name : "\(provider.name) (not installed)")
+                                .tag(provider)
+                        }
                     }
                     .pickerStyle(.inline)
                     Picker("Model", selection: retrying(\.promptModel)) {
                         ForEach(appState.promptModelChoices, id: \.self) { Text(PromptProvider.modelName($0)).tag($0) }
                     }
                     Picker("Effort", selection: retrying(\.promptEffort)) {
-                        ForEach(PromptProvider.efforts, id: \.self) { Text($0).tag($0) }
+                        ForEach(appState.promptEffortChoices, id: \.self) { Text($0).tag($0) }
                     }
                 }
                 .help(review.isDraft ? "Provider, model and effort" : "Change provider, model or effort and retry")
@@ -81,7 +85,7 @@ struct PromptReviewView: View {
                             DictateLabel("Speak edit", systemImage: "mic.fill")
                         }
                         .buttonStyle(ReviewSubtleButtonStyle())
-                        .help("Press Right Option and describe the change")
+                        .help("Press \(appState.shortcut.displayLabel) and describe the change")
                     } else {
                         Button("Cancel") { appState.dismissPrompt() }
                             .buttonStyle(ReviewSubtleButtonStyle())
@@ -111,7 +115,9 @@ struct PromptReviewView: View {
                     }
                 }
                 .buttonStyle(ReviewPrimaryButtonStyle())
-                .help("\(actionTitle) (Return or \(DictationKeyboard.promptShortcut))")
+                .help(review.failure == nil
+                    ? "\(actionTitle) (Return or \(DictationKeyboard.promptShortcut))"
+                    : "\(actionTitle) — the rewrite failed, so this uses your original text")
             }
         }
         .padding(.horizontal, 16)

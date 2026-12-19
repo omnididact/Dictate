@@ -12,17 +12,17 @@ extension SettingsWindowView {
                 }
                 if !appState.isHotkeyRegistered {
                     SettingsRow {
-                        Text("Right ⌥ hotkey is unavailable. Use the microphone button to dictate.")
+                        Text("The \(appState.shortcut.displayLabel) shortcut is unavailable. Use the microphone button on the pill to dictate.")
                             .font(.system(size: 11))
                             .foregroundStyle(DictateTheme.attention)
                     }
                 }
                 SettingsRow(showDivider: appState.activationMode == .toggle) {
-                    Text("Trigger mode")
+                    Text("Shortcut behavior")
                     Spacer()
                     Picker("", selection: $appState.activationMode) {
                         ForEach(ActivationMode.allCases) { mode in
-                            Text(mode.label).tag(mode)
+                            Text(mode == .toggle ? "Press to start, press to stop" : "Hold to talk").tag(mode)
                         }
                     }
                     .labelsHidden()
@@ -88,10 +88,10 @@ extension SettingsWindowView {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Voice proximity")
+                                Text("Background noise filter")
                                 Text(appState.proximityMode.description)
                                     .font(.system(size: 10.5))
-                                    .foregroundStyle(.white.opacity(0.48))
+                                    .foregroundStyle(.white.opacity(0.64))
                             }
                             Spacer()
                             Picker("", selection: $appState.proximityMode) {

@@ -11,9 +11,10 @@ extension AppState {
         return models.contains(promptModel) ? models : models + [promptModel]
     }
     var promptEffort: String {
-        get { promptEfforts[promptProvider.rawValue] ?? PromptProvider.defaultEffort }
+        get { promptProvider.validEffort(promptEfforts[promptProvider.rawValue]) }
         set { promptEfforts[promptProvider.rawValue] = newValue }
     }
+    var promptEffortChoices: [String] { promptProvider.efforts }
 
     var promptActive: Bool {
         switch dictationState {
@@ -32,7 +33,11 @@ extension AppState {
         if let typer = liveTyper {
             liveTyper = nil
             if !typer.typed.isEmpty {
-                Task { _ = await typer.revertAsync(allowAppSwitch: false) }
+                let previous = promptRevertTask
+                promptRevertTask = Task {
+                    await previous?.value
+                    _ = await typer.revertAsync(allowAppSwitch: false)
+                }
             }
         }
         prepareEnhancer()
@@ -46,6 +51,7 @@ extension AppState {
             if promptRecording {
                 promptRecording = false
                 syncLivePreviewState()
+                resumeLiveTypingAfterPrompt()
                 onPillVisibilityNeedsUpdate?()
                 onMenuBarNeedsUpdate?()
             } else {
@@ -74,7 +80,9 @@ extension AppState {
     @discardableResult
     func openSelectionIfAvailable(required: Bool = false) -> Bool {
         guard let target = destinationProvider(previousApplication),
-              let selected = TextSelectionSnapshot.capture(in: target.application) else {
+              !InputFieldResolver.isDirectKeyboardApp(bundleIdentifier: target.application.bundleIdentifier),
+              let selected = TextSelectionSnapshot.capture(in: target.application),
+              Self.isEditableSelection(selected.element) else {
             if required { setError("Select text first, or use the clipboard.") }
             return false
         }
@@ -87,6 +95,21 @@ extension AppState {
         selection = selected
         showDraft(selected.entry)
         return true
+    }
+
+    /// A selection only takes over the prompt shortcut when it sits in a text field the user can edit,
+    /// not in a terminal, a read-only view or a web page body.
+    static func isEditableSelection(_ element: AXUIElement) -> Bool {
+        var settable: DarwinBoolean = false
+        guard AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success,
+              settable.boolValue else { return false }
+        var role: CFTypeRef?
+        AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role)
+        let textRoles: Set<String> = [kAXTextFieldRole as String, kAXTextAreaRole as String, kAXComboBoxRole as String]
+        if let role = role as? String, textRoles.contains(role) { return true }
+        var names: CFArray?
+        AXUIElementCopyAttributeNames(element, &names)
+        return (names as? [String])?.contains("AXEditableAncestor") == true
     }
 
     func showDraft(_ entry: TranscriptionEntry) {
@@ -170,6 +193,12 @@ extension AppState {
         Task { await service.prepare() }
     }
 
+    /// Stops the pre-launched CLI once no rewrite can follow.
+    func discardWarmEnhancer() {
+        guard promptEnhancerOverride == nil else { return }
+        Task { await PromptWorker.shared.discard() }
+    }
+
     func enhancePrompt(_ entry: TranscriptionEntry) {
         enhancement?.cancel()
         let service = enhancer
@@ -196,7 +225,8 @@ extension AppState {
                     text = try await run(service.provider)
                     usedProvider = service.provider
                 } catch {
-                    guard !Task.isCancelled, canFallback, let self else { throw error }
+                    guard !Task.isCancelled, canFallback, (error as? PromptError)?.allowsFallback == true,
+                          let self else { throw error }
                     let alt = service.provider.alternate
                     self.dictationState = .enhancing("\(alt.name) (fallback)")
                     text = try await run(alt)
@@ -212,7 +242,6 @@ extension AppState {
                 let review = PromptReview(entry: updated, failure: nil)
                 keyboard.setPromptActive(true, review: review)
                 dictationState = .promptReview(review)
-                prepareEnhancer()
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 let message = (error as? PromptError)?.localizedDescription ?? "Could not start the prompt editor."
@@ -233,6 +262,7 @@ extension AppState {
         pasteDestination = nil
         liveTyper = nil
         dictationState = .idle
+        discardWarmEnhancer()
     }
 
     func acceptPrompt(copyOnly: Bool) {
@@ -247,6 +277,7 @@ extension AppState {
         spokenEdit = nil
         pasteDestination = nil
         keyboard.setPromptActive(false)
+        discardWarmEnhancer()
         if copyOnly || !autoPaste {
             copyEntry(output)
             lastDelivery = .copied

@@ -5,6 +5,10 @@ import CoreGraphics
 @MainActor
 final class UndoKey {
     var onUndo: (() -> Void)?
+    /// Called once when another key is pressed while Undo is armed: the user has moved on,
+    /// and the chord goes back to being the system's "delete previous word".
+    var onInvalidate: (() -> Void)?
+    private var armed = false
     private nonisolated(unsafe) var tap: CFMachPort?
     private nonisolated(unsafe) var source: CFRunLoopSource?
 
@@ -14,7 +18,11 @@ final class UndoKey {
     }
 
     func start() {
-        guard tap == nil else { return }
+        armed = true
+        if let tap {
+            CGEvent.tapEnable(tap: tap, enable: true)
+            return
+        }
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: CGEventMask(1 << CGEventType.keyDown.rawValue), callback: { _, type, event, pointer in
@@ -33,6 +41,7 @@ final class UndoKey {
     }
 
     func stop() {
+        armed = false
         if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
         if let tap { CFMachPortInvalidate(tap) }
         source = nil
@@ -41,10 +50,14 @@ final class UndoKey {
 
     private func handle(_ type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            if armed, let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return false
         }
+        guard armed, type == .keyDown else { return false }
         guard Self.isUndoChord(keyCode: event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags) else {
+            armed = false
+            if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+            onInvalidate?()
             return false
         }
         onUndo?()

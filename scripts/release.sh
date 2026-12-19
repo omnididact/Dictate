@@ -5,8 +5,19 @@ VERSION="${1:?usage: scripts/release.sh <version>, for example scripts/release.s
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "${ROOT_DIR}"
 
+if [[ "$(git rev-parse --abbrev-ref HEAD)" != "main" ]]; then
+    echo "Release from main." >&2
+    exit 1
+fi
+
 if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
     echo "Commit or stash your changes first." >&2
+    exit 1
+fi
+
+git fetch --quiet origin main
+if [[ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]]; then
+    echo "HEAD doesn't match origin/main. Push (or pull) first, so the tag points at a published commit." >&2
     exit 1
 fi
 

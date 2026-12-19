@@ -89,33 +89,46 @@ final class PillTooltipController {
 private struct PillTooltipBubble: View {
     let text: String
 
+    /// Long text (such as an error message) wraps at a fixed width instead of running off screen.
+    private var wraps: Bool { text.count > 60 }
+
     var body: some View {
-        Text(text)
-            .font(.system(size: 11, weight: .medium))
-            .foregroundStyle(.white.opacity(0.92))
-            .lineLimit(1)
-            .fixedSize()
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background {
-                Capsule().fill(.black.opacity(0.84))
-                Capsule().fill(
-                    LinearGradient(
-                        colors: [.white.opacity(0.10), .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
-                Capsule().strokeBorder(
-                    LinearGradient(
-                        colors: [.white.opacity(0.32), .white.opacity(0.10)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 0.75
-                )
+        let shape = RoundedRectangle(cornerRadius: wraps ? 9 : 40, style: .continuous)
+        Group {
+            if wraps {
+                Text(text)
+                    .lineLimit(8)
+                    .frame(width: 320, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(text)
+                    .lineLimit(1)
+                    .fixedSize()
             }
-            .padding(2)
-            .environment(\.colorScheme, .dark)
+        }
+        .font(.system(size: 11, weight: .medium))
+        .foregroundStyle(.white.opacity(0.92))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background {
+            shape.fill(.black.opacity(0.84))
+            shape.fill(
+                LinearGradient(
+                    colors: [.white.opacity(0.10), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            shape.strokeBorder(
+                LinearGradient(
+                    colors: [.white.opacity(0.32), .white.opacity(0.10)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.75
+            )
+        }
+        .padding(2)
+        .environment(\.colorScheme, .dark)
     }
 }

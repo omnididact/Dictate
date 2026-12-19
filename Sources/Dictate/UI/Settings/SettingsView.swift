@@ -4,8 +4,8 @@ import SwiftUI
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general = "General"
     case voice = "Voice & shortcuts"
-    case streaming = "Streaming"
-    case enhance = "AI enhance"
+    case streaming = "Output"
+    case enhance = "Enhance prompt"
     case dictionary = "Dictionary"
     case history = "History"
     case engine = "Local engine"
@@ -61,8 +61,13 @@ struct NativeDarkSwitch: ToggleStyle {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityValue(configuration.isOn ? "On" : "Off")
+        }
+        // Read as one switch by VoiceOver rather than a label plus an unnamed button.
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) {
+                configuration.label
+            }
+            .toggleStyle(.switch)
         }
     }
 }
@@ -173,7 +178,7 @@ struct SettingsWindowView: View {
                 Text(title)
                 Text(detail)
                     .font(.system(size: 10.5))
-                    .foregroundStyle(.white.opacity(0.48))
+                    .foregroundStyle(.white.opacity(0.64))
             }
         }
         .toggleStyle(NativeDarkSwitch())
@@ -207,7 +212,7 @@ private struct SidebarNavButton: View {
                 if let badge {
                     Text(badge)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.white.opacity(selected ? 0.78 : 0.42))
+                        .foregroundStyle(.white.opacity(selected ? 0.78 : 0.62))
                         .monospacedDigit()
                 }
             }

@@ -10,6 +10,7 @@ struct ReplayBenchmark {
         #expect(wordErrors(benchWords("The quick brown fox jumps."), benchWords("the quick, brown box jumped over")) == 3)
         #expect(wordErrors(benchWords("a b c"), benchWords("a c")) == 1)
         #expect(benchWords("It's 1,250 Mock-ups\tat 2:30 p.m.") == ["its", "1250", "mockups", "at", "230", "pm"])
+        #expect(falseTerminators("So I went? to the store. and then, at 2 p.m. we left! Fine.") == 2)
     }
 
     @Test(
@@ -61,6 +62,9 @@ struct ReplayBenchmark {
             "preview_rewrites": results.map(\.previewRewrites).reduce(0, +),
             "clips_committed_live": ok.filter(\.committedLive).count,
             "prefix_violations": ok.filter { !$0.committedIsPrefixOfFinal }.count,
+            "final_punct_fixes": ok.filter(\.finalFixedCommittedPunctuation).count,
+            "committed_false_terminators": ok.map(\.committedFalseTerminators).reduce(0, +),
+            "final_false_terminators": ok.map(\.finalFalseTerminators).reduce(0, +),
         ]
         let lines = (results.map { $0.json(run: run) } + [summary]).map { jsonLine($0.merging(["model": modelName]) { $1 }) }
         lines.forEach { print($0) }
@@ -120,7 +124,11 @@ struct ReplayBenchmark {
             result.finalLatencyMs = milliseconds(finalAt - clipEnd)
             result.firstCommitMs = milliseconds((firstCommit ?? finalAt) - clipStart) - 500
             result.committedLive = firstCommit != nil
-            result.committedIsPrefixOfFinal = entry.text.hasPrefix(committed)
+            let committedWords = benchWords(committed)
+            result.committedIsPrefixOfFinal = benchWords(entry.text).starts(with: committedWords)
+            result.finalFixedCommittedPunctuation = result.committedIsPrefixOfFinal && !entry.text.hasPrefix(committed)
+            result.committedFalseTerminators = falseTerminators(committed)
+            result.finalFalseTerminators = falseTerminators(entry.text)
             result.previewRewrites = rewrites
         } catch {
             session.cancel()
@@ -203,6 +211,9 @@ private struct ClipResult {
     var previewRewrites = 0
     var committedLive = false
     var committedIsPrefixOfFinal = true
+    var finalFixedCommittedPunctuation = false
+    var committedFalseTerminators = 0
+    var finalFalseTerminators = 0
     var error: String?
 
     func json(run: Int) -> [String: Any] {
@@ -217,6 +228,9 @@ private struct ClipResult {
             "preview_rewrites": previewRewrites,
             "committed_live": committedLive,
             "committed_is_prefix_of_final": committedIsPrefixOfFinal,
+            "final_fixed_committed_punctuation": finalFixedCommittedPunctuation,
+            "committed_false_terminators": committedFalseTerminators,
+            "final_false_terminators": finalFalseTerminators,
             "error": orNull(error),
         ]
     }
@@ -231,6 +245,14 @@ private func benchWords(_ text: String) -> [String] {
         .replacingOccurrences(of: "[^\\p{L}\\p{N}\\s]", with: "", options: .regularExpression)
         .split(whereSeparator: \.isWhitespace)
         .map(String.init)
+}
+
+/// Sentence ends ("?", "!", ".") followed by a lower-case word: a guessed mark that speech ran on past.
+/// Abbreviations such as "p.m." and "e.g." are not counted.
+private func falseTerminators(_ text: String) -> Int {
+    let pattern = #"(?<![\p{L}.])\p{L}{2,}[.?!]+\s+\p{Ll}"#
+    guard let regex = try? NSRegularExpression(pattern: pattern) else { return 0 }
+    return regex.numberOfMatches(in: text, range: NSRange(text.startIndex..., in: text))
 }
 
 private func wordErrors(_ reference: [String], _ hypothesis: [String]) -> Int {

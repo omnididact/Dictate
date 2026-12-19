@@ -6,8 +6,8 @@ struct ShortcutRecorderView: View {
     var body: some View {
         VStack(spacing: 6) {
             shortcut("Dictate", keys: keyboard.shortcut.displayLabel)
-            shortcut("Enhance", keys: "Right ⌥ + Right ⌘")
-            shortcut("Undo last paste", keys: "Right ⌥ + ⌫")
+            shortcut("Enhance prompt", keys: keyboard.shortcut.enhanceLabel)
+            shortcut("Undo last paste", keys: keyboard.shortcut.undoLabel)
         }
     }
 

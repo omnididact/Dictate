@@ -27,6 +27,8 @@ struct OnboardingChecks: Equatable {
     var accessibility = false
     var modelReady = false
     var tried = false
+    /// The user chose Copy only, which works without Accessibility.
+    var copyOnly = false
 
     var microphoneDenied: Bool { microphone == .denied || microphone == .restricted }
 
@@ -34,7 +36,7 @@ struct OnboardingChecks: Equatable {
         switch step {
         case .welcome: seenWelcome
         case .microphone: microphone == .authorized
-        case .accessibility: accessibility
+        case .accessibility: accessibility || copyOnly
         case .model: modelReady
         case .tryIt: tried
         case .done: false

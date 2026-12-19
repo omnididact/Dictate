@@ -435,30 +435,61 @@ public actor ParakeetEngine {
         guard !existing.isEmpty, !incoming.isEmpty else {
             return existing + incoming
         }
+        let incomingKeys = incoming.map(overlapKey)
         for (base, minOverlap) in [(existing, 1), (Array(existing.dropLast()), 2)] {
             let maxOverlap = min(12, base.count, incoming.count)
+            guard maxOverlap >= minOverlap else { continue }
             for overlap in stride(from: maxOverlap, through: minOverlap, by: -1) {
-                let tail = base.suffix(overlap).map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
+                let tail = base.suffix(overlap).map(overlapKey)
                 guard tail.contains(where: { !$0.isEmpty }) else { continue }
-                let head = incoming.prefix(overlap).map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) }
-                if tail == head {
-                    var merged = base
-                    if incoming.count > overlap, let lastExisting = merged.last {
-                        let lastIncoming = incoming[overlap - 1]
-                        let incomingEndsPunct = lastIncoming.last.map { ".,;:!?".contains($0) } ?? false
-                        if lastExisting.last == "." && !incomingEndsPunct {
-                            let stripped = lastExisting.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-                            if !stripped.isEmpty {
-                                merged[merged.count - 1] = stripped
-                            }
-                        }
-                    }
-                    return merged + incoming.dropFirst(overlap)
+                if tail == Array(incomingKeys.prefix(overlap)) {
+                    return mergeSeam(base: base, incoming: incoming, overlap: overlap)
+                }
+            }
+        }
+        let maxFuzzy = min(12, existing.count, incoming.count)
+        if maxFuzzy >= 4 {
+            for overlap in stride(from: maxFuzzy, through: 4, by: -1) {
+                let tail = existing.suffix(overlap).map(overlapKey)
+                let head = incomingKeys.prefix(overlap)
+                let mismatches = zip(tail, head).filter { $0 != $1 }
+                if mismatches.count == 1, tail.allSatisfy({ !$0.isEmpty }), head.allSatisfy({ !$0.isEmpty }) {
+                    return mergeSeam(base: existing, incoming: incoming, overlap: overlap)
                 }
             }
         }
         return existing + incoming
     }
+
+    private static func overlapKey(_ word: String) -> String {
+        word.lowercased().trimmingCharacters(in: .punctuationCharacters)
+    }
+
+    /// Joins two chunks over `overlap` shared words. The incoming chunk heard what came after the seam,
+    /// so its punctuation (and, past the first word, its casing) wins; the first shared word keeps the
+    /// existing chunk's casing because the incoming chunk had no left context for it. A word the chunks
+    /// disagree on keeps the existing chunk's spelling.
+    private static func mergeSeam(base: [String], incoming: [String], overlap: Int) -> [String] {
+        var merged = Array(base.dropLast(overlap))
+        let tail = base.suffix(overlap)
+        for (offset, (old, new)) in zip(tail, incoming.prefix(overlap)).enumerated() {
+            let oldCore = old.trimmingCharacters(in: .punctuationCharacters)
+            let newCore = new.trimmingCharacters(in: .punctuationCharacters)
+            guard oldCore.lowercased() == newCore.lowercased(), !oldCore.isEmpty else {
+                merged.append(old)
+                continue
+            }
+            if offset > 0 {
+                merged.append(new)
+            } else if let range = new.range(of: newCore) {
+                merged.append(new.replacingCharacters(in: range, with: oldCore))
+            } else {
+                merged.append(new)
+            }
+        }
+        return merged + incoming.dropFirst(overlap)
+    }
+
 }
 
 private final class PreprocessorFeatureProvider: NSObject, MLFeatureProvider {

@@ -24,7 +24,7 @@ The setup window lists six steps on the left. Each step unlocks after the one be
 2. On **Microphone**, click **Allow microphone**, then click **Allow** in the macOS prompt.
 3. On **Accessibility**, click **Open Accessibility settings**. In **System Settings**, turn on **Dictate** in the Accessibility list, then return to the setup window.
 
-	Dictate needs Accessibility access to type into other apps. Without it, Dictate can only copy text to the clipboard.
+	Dictate needs Accessibility access to type into other apps. Without it, Dictate can only copy text to the clipboard. If Dictate is already switched on but the step does not tick off, select **Dictate** in the list, click **−**, then add it again. To skip this for now, click **Use Copy only for now**.
 
 4. On **Voice model**, wait for the download to finish. If the download stops, click **Retry**. It continues from where it stopped.
 5. On **Try it**, press Right Option, read the sentence on screen out loud, then press Right Option again. The step turns green when Dictate hears you.
@@ -48,12 +48,12 @@ To cancel a dictation, press Escape instead of Right Option. Dictate removes any
 ## Use hold-to-talk instead
 
 1. Right-click the menu bar icon and choose **Settings…**.
-2. Open **Voice & shortcuts** and set **Trigger mode** to **Hold to Talk**.
+2. Open **Voice & shortcuts** and set **Shortcut behavior** to **Hold to talk**.
 3. Hold Right Option while you speak, and release it to stop.
 
 ## Choose how text arrives
 
-In **Settings** > **Streaming**, set **Output mode**:
+In **Settings** > **Output**, set **Output mode**. You can also change it from **Output** in the menu bar icon's menu.
 
 - **Stream live** types each sentence as soon as Dictate is sure of it.
 - **Paste on stop** pastes the whole text when you stop.
@@ -63,10 +63,11 @@ In **Settings** > **Streaming**, set **Output mode**:
 
 ![The pill muting, expanding its transcript, and undoing a paste](media/pill.gif)
 
-- Click the microphone in the pill to mute the microphone. Hold Space during a dictation to mute it for as long as you hold.
+- Click the microphone in the pill to mute the microphone. To mute with the keyboard, turn on **Hold Space to mute** in **Settings** > **Voice & shortcuts** (it is off by default and works with **Press to start, press to stop**), then hold Space during a dictation.
+- While you dictate, the line under the pill shows the app and field that receive the text, or warns you when nothing is being typed.
 - Click the chevron, or scroll up on the pill, to expand the transcript while you speak.
 - Double-click the middle of the pill to copy the latest dictation.
-- After a paste, click **Undo** on the pill, or press Right Option and Delete together, to remove the pasted text.
+- After a paste, the pill shows **Undo** for a few seconds. Click it, or press Right Option and Delete together, to remove the pasted text.
 - Drag the pill near a screen edge to snap it there. To move it back, right-click the menu bar icon and choose **Reset Pill Position**.
 
 ## Correct mistakes by voice
@@ -94,7 +95,7 @@ Turn on **Learn corrections** to let Dictate add entries by itself. When you fix
 
 ![A rambling spoken draft rewritten into a prompt and inserted into a chat box](media/prompt.gif)
 
-You need the [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://claude.com/claude-code), installed and signed in. Choose one in **Settings** > **AI enhance**, along with its model and effort. Higher effort gives a more careful rewrite but takes longer.
+You need the [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://claude.com/claude-code), installed and signed in. Choose one in **Settings** > **Enhance prompt**, along with its model and effort. Higher effort gives a more careful rewrite but takes longer.
 
 1. Click in the chat box of an AI app.
 2. Press Right Option and Right Command together, and describe what you want.
@@ -114,7 +115,7 @@ History keeps both versions.
 4. Press Right Option to stop.
 5. Compare the versions and choose **Replace**.
 
-If the app does not share its selection with macOS, copy the text first and choose **Clipboard** in **History**.
+If the app does not share its selection with macOS, copy the text first, click the menu bar icon, and choose **Enhance clipboard**.
 
 ## Find a past dictation
 
@@ -124,7 +125,7 @@ Open **Settings** > **History**. Click **Copy** or **Paste** on an entry to use 
 
 **Nothing is typed, but the pill shows the words.** Dictate has lost Accessibility access. Open **System Settings** > **Privacy & Security** > **Accessibility**, turn **Dictate** off and on again, then restart Dictate.
 
-**The pill says the model download failed.** Check your internet connection, then press Right Option again. The download resumes where it stopped.
+**The pill says Download failed.** Check your internet connection, then click **Download failed · Retry** on the pill, or press Right Option again. The download resumes where it stopped.
 
 **macOS says Dictate is damaged or cannot be opened.** Follow step 4 of [Install Dictate](#install-dictate). If the message stays, run `xattr -dr com.apple.quarantine /Applications/Dictate.app` in Terminal and open the app again.
 

@@ -84,6 +84,11 @@ actor PromptWorker {
             if provider == .claude, let message = PromptEnhancer.claudeErrorMessage(from: outputData) {
                 throw PromptError.providerMessage(provider, message)
             }
+            try? process.errors.seek(toOffset: 0)
+            if let errorData = try? process.errors.readToEnd(),
+               let message = PromptError.summary(ofStandardError: errorData) {
+                throw PromptError.providerMessage(provider, message)
+            }
             throw PromptError.failed(provider)
         }
         return outputData
@@ -94,6 +99,7 @@ actor PromptWorker {
         let folder: URL
         let writer: Int32
         let output: FileHandle
+        let errors: FileHandle
 
         init(executable: URL, arguments: [String]) throws {
             let fm = FileManager.default
@@ -106,6 +112,10 @@ actor PromptWorker {
                 try Data().write(to: url)
                 output = try FileHandle(forUpdating: url)
                 try fm.removeItem(at: url)
+                let errorsURL = dir.appendingPathComponent("errors")
+                try Data().write(to: errorsURL)
+                errors = try FileHandle(forUpdating: errorsURL)
+                try fm.removeItem(at: errorsURL)
                 guard socketpair(AF_UNIX, SOCK_STREAM, 0, &sockets) == 0 else { throw CocoaError(.fileWriteUnknown) }
                 writer = sockets[1]
                 let reader = FileHandle(fileDescriptor: sockets[0], closeOnDealloc: true)
@@ -116,12 +126,12 @@ actor PromptWorker {
                 child.arguments = arguments
                 child.currentDirectoryURL = dir
                 var env = ProcessInfo.processInfo.environment
-                env["PATH"] = PromptProvider.searchPaths.joined(separator: ":")
+                env["PATH"] = CLIEnvironment.childPATH(for: executable, searchPaths: PromptProvider.searchPaths)
                 env["PWD"] = dir.path
                 child.environment = env
                 child.standardInput = reader
                 child.standardOutput = output
-                child.standardError = FileHandle.nullDevice
+                child.standardError = errors
                 try child.run()
                 PromptWorker.track(child)
             } catch {
@@ -140,6 +150,7 @@ actor PromptWorker {
             if child.isRunning { child.terminate() }
             close(writer)
             try? output.close()
+            try? errors.close()
             try? FileManager.default.removeItem(at: folder)
         }
     }

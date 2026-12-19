@@ -5,7 +5,9 @@ import Observation
 @MainActor
 final class OnboardingModel {
     let appState: AppState
-    var flow: OnboardingFlow
+    var flow: OnboardingFlow {
+        didSet { syncPracticeState() }
+    }
     var transcript: String?
     var onFinish: (() -> Void)?
     @ObservationIgnored var downloadAnchor: (date: Date, progress: Double)?
@@ -22,7 +24,8 @@ final class OnboardingModel {
         var checks = flow.checks
         checks.seenWelcome = appState.defaults.bool(forKey: AppState.Keys.seenOnboardingWelcome)
         checks.microphone = AudioRecorder.microphoneAuthorization
-        checks.accessibility = TextInjector.isAccessibilityGranted
+        checks.accessibility = TextInjector.canAutoPaste
+        checks.copyOnly = appState.outputMode == .copyOnly
         checks.modelReady = appState.modelDownloadProgress == nil && !appState.isModelMissing
         if checks != flow.checks { flow.update(checks) }
     }
@@ -39,6 +42,7 @@ final class OnboardingModel {
                 try? await Task.sleep(for: .seconds(1))
             }
         }
+        syncPracticeState()
     }
 
     func modelStatusChanged(_ status: ModelStatus) {
@@ -49,6 +53,19 @@ final class OnboardingModel {
     func stop() {
         poll?.cancel()
         poll = nil
+        appState.practiceDictationActive = false
+    }
+
+    /// Skips Accessibility for now: dictations are copied instead of typed.
+    func useCopyOnly() {
+        appState.outputMode = .copyOnly
+        refresh()
+        if flow.current == .accessibility { flow.select(flow.checks.frontier) }
+    }
+
+    private func syncPracticeState() {
+        let practicing = poll != nil && flow.current == .tryIt
+        if appState.practiceDictationActive != practicing { appState.practiceDictationActive = practicing }
     }
 
     func finishWelcome() {

@@ -24,6 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMainMenu()
+        LegacyDefaultsMigration.runIfNeeded()
+        InputFieldResolver.configureMessagingTimeout()
         _ = Updates.controller
 
         let state = AppState()
@@ -122,6 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         PromptWorker.terminateAllSubprocesses()
+        HistoryWriter.shared.flush()
     }
 
     private func updateStatusItemAppearance() {

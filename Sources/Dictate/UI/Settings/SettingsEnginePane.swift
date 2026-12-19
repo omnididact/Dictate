@@ -23,7 +23,7 @@ extension SettingsWindowView {
                             }
                         }())
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.white.opacity(0.48))
+                        .foregroundStyle(.white.opacity(0.64))
                     }
                     Spacer()
                     Button("Reveal") {
@@ -49,7 +49,7 @@ extension SettingsWindowView {
                     Spacer(minLength: 12)
                     Text(appState.modelPath)
                         .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(.white.opacity(0.62))
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }

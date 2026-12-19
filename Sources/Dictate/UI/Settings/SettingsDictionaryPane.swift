@@ -8,7 +8,7 @@ extension SettingsWindowView {
             sectionHeader("Learning & formatting")
             SettingsGroup {
                 SettingsRow {
-                    detailToggle("Learn corrections", detail: "Promotes repeated edits within 30s into local rules.", isOn: $appState.learnCorrections)
+                    detailToggle("Learn corrections", detail: "When you fix the same word soon after dictating it, Dictate remembers the fix.", isOn: $appState.learnCorrections)
                 }
                 SettingsRow(showDivider: appState.spokenFormattingEnabled) {
                     Toggle("Spoken formatting", isOn: $appState.spokenFormattingEnabled)
@@ -58,7 +58,7 @@ extension SettingsWindowView {
                     SettingsRow(showDivider: false) {
                         Text("No custom rules yet. Supports {date}, {time}, {clipboard}, and \\n.")
                             .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.48))
+                            .foregroundStyle(.white.opacity(0.64))
                     }
                 }
             } else {
@@ -70,7 +70,7 @@ extension SettingsWindowView {
                                 TextField("Heard as", text: $entry.heardAs)
                                     .textFieldStyle(.roundedBorder)
                                 Text("→")
-                                    .foregroundStyle(.white.opacity(0.42))
+                                    .foregroundStyle(.white.opacity(0.62))
                                 TextField("Preferred spelling", text: $entry.spelling)
                                     .textFieldStyle(.roundedBorder)
                                 let recording = appState.dictionaryVoiceTarget == entry.id

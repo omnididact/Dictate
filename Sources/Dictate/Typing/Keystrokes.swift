@@ -102,7 +102,7 @@ extension TextInjector {
                 effectiveNew = old + appended
                 edit = typingEdit(from: old, to: effectiveNew)
             } else {
-                return RetypeOutcome(completed: true, resultingText: old)
+                return RetypeOutcome(completed: false, resultingText: old)
             }
         }
 
@@ -134,39 +134,7 @@ extension TextInjector {
     }
 
     static func safeAppendOnlySuffix(old: String, new: String) -> String? {
-        let oldWords = old.split(whereSeparator: \.isWhitespace)
-        let newWords = new.split(whereSeparator: \.isWhitespace)
-        guard !oldWords.isEmpty, newWords.count > oldWords.count else { return nil }
-
-        func key(_ w: Substring) -> String {
-            w.trimmingCharacters(in: .punctuationCharacters).lowercased()
-        }
-
-        let anchorLen = min(oldWords.count, 2)
-        let anchor = oldWords.suffix(anchorLen).map(key)
-        let expectedEnd = oldWords.count - 1
-        let minEnd = max(anchorLen - 1, expectedEnd - 3)
-        let maxEnd = min(newWords.count - 1, expectedEnd + 3)
-        guard minEnd <= maxEnd else { return nil }
-
-        let candidates = (minEnd...maxEnd).sorted {
-            let a = abs($0 - expectedEnd), b = abs($1 - expectedEnd)
-            return a != b ? a < b : $0 > $1
-        }
-        for endIdx in candidates {
-            var matched = true
-            for offset in 0..<anchorLen {
-                if key(newWords[endIdx - (anchorLen - 1 - offset)]) != anchor[offset] {
-                    matched = false
-                    break
-                }
-            }
-            if matched {
-                let tail = String(new[newWords[endIdx].endIndex...])
-                return tail.isEmpty ? nil : tail
-            }
-        }
-        return nil
+        LiveTypingText.appendOnlySuffix(old: old, new: new)
     }
 
     private static func postInsertionAsync(
@@ -206,33 +174,6 @@ extension TextInjector {
         return RetypeOutcome(completed: true, resultingText: current)
     }
 
-    static func retype(from old: String, to new: String, in pid: pid_t) -> Bool {
-        guard canAutoPaste, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return false }
-        let edit = typingEdit(from: old, to: new)
-        let source = privateEventSource()
-        if edit.deletions > 0 {
-            for i in 0..<edit.deletions {
-                postKey(CGKeyCode(kVK_Delete), to: pid, source: source)
-                if i + 1 < edit.deletions { usleep(5_000) }
-            }
-            if !edit.insertion.isEmpty { usleep(25_000) }
-        }
-        var chunk = ""
-        for character in edit.insertion {
-            if character == "\n" {
-                postText(chunk, to: pid, source: source)
-                chunk = ""
-                usleep(4_000)
-                postKey(CGKeyCode(kVK_Return), flags: .maskShift, to: pid, source: source)
-                usleep(4_000)
-            } else {
-                chunk.append(character)
-            }
-        }
-        postText(chunk, to: pid, source: source)
-        return true
-    }
-
     static func fieldEdit(from old: String, to new: String, selection: CFRange) -> (range: CFRange, insertion: String) {
         guard !old.isEmpty else { return (selection, new) }
         let span = minimalDiffSpan(from: old, to: new)
@@ -266,13 +207,13 @@ extension TextInjector {
         return source
     }
 
-    private static func postKey(_ key: CGKeyCode, flags: CGEventFlags = [], to pid: pid_t, source: CGEventSource?) {
-        for down in [true, false] {
-            guard let event = CGEvent(keyboardEventSource: source, virtualKey: key, keyDown: down) else { continue }
-            event.flags = flags
-            event.postToPid(pid)
-            if down { usleep(1_500) }
-        }
+    /// Unicode keystrokes go through the active input source; an IME or a non-Latin layout can
+    /// swallow or transform them, so live keystrokes only run with an ASCII-capable source.
+    static var unicodeKeystrokesAvailable: Bool {
+        guard let source = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+              let pointer = TISGetInputSourceProperty(source, kTISPropertyInputSourceIsASCIICapable) else { return true }
+        let capable = Unmanaged<CFBoolean>.fromOpaque(pointer).takeUnretainedValue()
+        return CFBooleanGetValue(capable)
     }
 
     static func pressReturn(in pid: pid_t) async {
@@ -312,23 +253,6 @@ extension TextInjector {
             start = end
         }
         return chunks
-    }
-
-    private static func postText(_ text: String, to pid: pid_t, source: CGEventSource?) {
-        let slices = utf16Chunks(of: text, maxUnits: 20)
-        for (index, slice) in slices.enumerated() {
-            if let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true) {
-                down.flags = []
-                down.keyboardSetUnicodeString(stringLength: slice.count, unicodeString: slice)
-                down.postToPid(pid)
-            }
-            usleep(1_500)
-            if let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) {
-                up.flags = []
-                up.postToPid(pid)
-            }
-            if index + 1 < slices.count { usleep(4_000) }
-        }
     }
 
     private static func postUnicodeSliceAsync(

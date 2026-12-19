@@ -99,6 +99,26 @@ struct OnboardingTests {
         #expect(flow.current == .done)
     }
 
+    @Test func choosingCopyOnlyFinishesSetupWithoutAccessibility() {
+        var checks = OnboardingChecks(seenWelcome: true, microphone: .authorized, modelReady: true)
+        var flow = OnboardingFlow(checks)
+        #expect(flow.current == .accessibility)
+        checks.copyOnly = true
+        flow.update(checks)
+        #expect(flow.current == .tryIt)
+        #expect(flow.state(of: .accessibility) == .done)
+        #expect(!checks.needsSetup)
+    }
+
+    @Test func practiceFlagFollowsTheTryItStepOnlyWhileTheWindowIsOpen() {
+        let appState = makeAppState()
+        let model = OnboardingModel(appState: appState, checks: allSet)
+        #expect(model.flow.current == .tryIt)
+        #expect(!appState.practiceDictationActive)
+        model.stop()
+        #expect(!appState.practiceDictationActive)
+    }
+
     @Test func timeLeftExtrapolatesFromWhenTheWindowFirstSawTheDownload() {
         let model = OnboardingModel(appState: makeAppState(), checks: OnboardingChecks())
         let start = Date()

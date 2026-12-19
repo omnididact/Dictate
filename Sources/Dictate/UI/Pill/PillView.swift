@@ -38,8 +38,10 @@ struct PillView: View {
                     } else if let state = presentation.state {
                         VStack(spacing: 0) {
                             let barHeight: CGFloat = {
-                                if case .error = state { return size.height }
-                                return PillLayout.bar.height
+                                switch state {
+                                case .error, .completed: return size.height
+                                default: return PillLayout.bar.height
+                                }
                             }()
                             mainBar(for: state, height: barHeight)
                                 .frame(width: size.width, height: barHeight)
@@ -48,6 +50,10 @@ struct PillView: View {
                                 expandedTranscript
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                                     .transition(.opacity)
+                            } else if state == .listening && size.height > PillLayout.bar.height {
+                                listeningCaption
+                                    .frame(height: PillLayout.captionHeight, alignment: .top)
+                                    .offset(y: -4)
                             }
                         }
                         .frame(width: size.width, height: size.height, alignment: .top)
@@ -58,7 +64,6 @@ struct PillView: View {
                 .font(DictateTheme.text)
                 .lineLimit(1)
                 .foregroundStyle(.white)
-                .background { BlackGlass() }
                 .overlay {
                     if presentation.state == .listening && !appState.isMicrophoneMuted {
                         let rimTint = appState.isBufferingLiveOutput
@@ -77,14 +82,26 @@ struct PillView: View {
                     }
                 }
                 .clipShape(DictateTheme.shape)
+                // The shadow sits on the static glass only, so animating content isn't re-shadowed every frame.
+                .background {
+                    BlackGlass()
+                        .shadow(color: .black.opacity(0.56), radius: 10, x: 0, y: 5)
+                }
                 .contentShape(DictateTheme.shape)
-                .shadow(color: .black.opacity(0.56), radius: 10, x: 0, y: 5)
                 .background {
                     PrismaticUnderShadowGlow(appState: appState, size: size, state: presentation.state)
                         .allowsHitTesting(false)
                 }
                 .onHover { appState.pillHovered = $0 }
+                .onDisappear { appState.pillHovered = false }
             }
+        }
+        .onChange(of: PillLayout.idleIsWide(appState.modelStatus)) { _, _ in
+            appState.onPillVisibilityNeedsUpdate?()
+        }
+        .onChange(of: appState.isMicrophoneMuted) { _, muted in
+            guard appState.dictationState == .listening else { return }
+            AccessibilityAnnouncer.announce(muted ? "Microphone muted" : "Microphone on")
         }
         .opacity(presentation.state == nil ? 0 : 1)
         .offset(presentation.offset)
@@ -113,8 +130,14 @@ struct PillView: View {
 
     @ViewBuilder private func leading(for state: DictationState) -> some View {
         switch state {
-        case .idle, .completed:
+        case .idle:
             recordButton
+        case .completed(_, let pasted):
+            if case .failed = appState.completionFeedback(pasted: pasted) {
+                statusIcon("doc.on.clipboard", color: DictateTheme.attention)
+            } else {
+                recordButton
+            }
         case .listening:
             stopButton
         case .enhancing:
@@ -138,7 +161,7 @@ struct PillView: View {
             HStack(spacing: Self.clusterGap) {
                 promptButton
                 pillButton("slider.horizontal.3", "History and settings") {
-                    appState.onOpenSettings?(.general)
+                    appState.onOpenSettings?(.history)
                 }
             }
         case .listening:
@@ -152,7 +175,7 @@ struct PillView: View {
                 } else if appState.selection != nil && (presentation.expanded || appState.showEnhanceStreamInPill) {
                     expandButton
                 }
-                if appState.canSwitchToPrompt {
+                if appState.canSwitchToPrompt && !appState.availablePromptProviders.isEmpty {
                     promptButton
                 }
             }
@@ -161,13 +184,22 @@ struct PillView: View {
                 appState.dismissPrompt()
             }
         case .transcribing:
-            Color.clear.frame(width: Self.buttonSize, height: Self.buttonSize)
+            pillButton("xmark", "Stop transcribing and copy what was heard (Esc)", iconScale: 0.90) {
+                appState.cancelRecording()
+            }
         case .promptReview:
             EmptyView()
         case .completed(let entry, let pasted):
             HStack(spacing: Self.clusterGap) {
-                if pasted && appState.canUndoLastDictation {
+                let completion = appState.completionFeedback(pasted: pasted)
+                if completion == .pasted(undoable: true) {
                     undoButton
+                }
+                if case .failed(_, .accessibility?) = completion {
+                    textButton("Fix", help: "Open Accessibility settings so Dictate can paste") {
+                        appState.openAccessibilitySettings()
+                        appState.dismissCompletion()
+                    }
                 }
                 let copied = copiedID == entry.id
                 pillButton(
@@ -184,8 +216,13 @@ struct PillView: View {
                 }
             }
         case .microphonePermission:
-            pillButton("gearshape", "Open microphone settings") {
-                appState.openMicrophoneSettings()
+            HStack(spacing: Self.clusterGap) {
+                pillButton("gearshape", "Allow microphone access") {
+                    appState.fixMicrophonePermission()
+                }
+                pillButton("xmark", "Dismiss", iconScale: 0.88) {
+                    appState.dismissMicrophonePrompt()
+                }
             }
         case .error:
             HStack(spacing: Self.clusterGap) {
@@ -212,37 +249,49 @@ struct PillView: View {
         case .promptReview:
             EmptyView()
         case .transcribing:
-            Text(appState.modelStatus == .loading ? "Waking model…" : "Transcribing…")
+            Text(appState.modelStatus == .loading ? "Loading model…" : "Transcribing…")
                 .frame(maxWidth: .infinity, alignment: .center)
                 .dragHandle()
         case .completed(let entry, let pasted):
-            let status: String = {
-                if copiedID == entry.id { return "Copied" }
-                if appState.lastDelivery == .clipboardChanged { return "Saved" }
-                if pasted { return "Pasted" }
-                if appState.lastDelivery == .focusChanged { return "Copied · focus moved" }
-                return "Copied"
-            }()
-            let hasUndo = pasted && appState.canUndoLastDictation
-            let fallbackCopy = !pasted && appState.autoPaste
-            HStack(spacing: 5) {
-                pillSymbol(fallbackCopy ? "doc.on.clipboard" : "checkmark.circle.fill", size: 12.5)
-                Text(status)
-                    .fontWeight(.semibold)
+            let completion = appState.completionFeedback(pasted: pasted)
+            if case .failed(let message, _) = completion, copiedID != entry.id {
+                Text(verbatim: message)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(DictateTheme.attention)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .dragHandle()
+                    .accessibilityLabel(message)
+            } else {
+                let status = copiedID == entry.id ? "Copied" : PillFeedback.statusText(completion)
+                HStack(spacing: 5) {
+                    pillSymbol("checkmark.circle.fill", size: 12.5)
+                    Text(status)
+                        .fontWeight(.semibold)
+                }
+                .foregroundStyle(DictateTheme.success)
+                .frame(maxWidth: .infinity, alignment: completion == .pasted(undoable: true) ? .leading : .center)
+                .dragHandle()
             }
-            .foregroundStyle(fallbackCopy ? DictateTheme.attention : DictateTheme.success)
-            .frame(maxWidth: .infinity, alignment: hasUndo ? .leading : .center)
-            .dragHandle()
         case .microphonePermission:
             Text("Allow microphone")
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .dragHandle()
+                .task {
+                    try? await Task.sleep(for: .seconds(15))
+                    guard !Task.isCancelled else { return }
+                    appState.dismissMicrophonePrompt()
+                }
         case .error(let message):
             Text(verbatim: message)
-                .lineLimit(2)
+                .font(.system(size: message.count > 80 ? 11 : 12, weight: .medium))
+                .lineLimit(3)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .dragHandle()
-                .help(message)
+                .pillHoverTooltip(message.count > 100 ? message : "", presentation: presentation)
         }
     }
 
@@ -250,6 +299,7 @@ struct PillView: View {
         let showLabel = presentation.expanded || appState.selection != nil
         let labelText: String = {
             if appState.selection != nil { return "Speak your edit" }
+            if appState.modelStatus == .loading { return "Loading model…" }
             if appState.promptRecording { return "Enhance draft" }
             return "Live transcript"
         }()
@@ -281,7 +331,8 @@ struct PillView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .dragHandle()
 
-            if appState.isBufferingLiveOutput && !appState.isMicrophoneMuted {
+            if appState.isBufferingLiveOutput && !appState.isMicrophoneMuted
+                && (presentation.expanded || presentation.size.height <= PillLayout.bar.height) {
                 Circle()
                     .fill(DictateTheme.attention)
                     .frame(width: 6, height: 6)
@@ -298,7 +349,11 @@ struct PillView: View {
         VStack(spacing: 0) {
             hairlineDivider
             ScrollView {
-                let placeholder = appState.promptRecording ? "Listening for prompt…" : "Listening…"
+                let placeholder: String = {
+                    if appState.promptRecording { return "Listening for prompt…" }
+                    if appState.voiceCorrections { return "Listening… Say “scratch that” to remove the last sentence." }
+                    return "Listening…"
+                }()
                 Text(verbatim: appState.liveTranscript.isEmpty ? placeholder : appState.liveTranscript)
                     .foregroundStyle(appState.liveTranscript.isEmpty ? .white.opacity(0.55) : .white.opacity(0.94))
                     .lineLimit(nil)
@@ -310,6 +365,51 @@ struct PillView: View {
             }
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
         }
+    }
+
+    /// One line under the compact listening bar saying where the words are going.
+    private var listeningCaption: some View {
+        let info = listeningCaptionInfo
+        return Text(verbatim: info.text)
+            .font(.system(size: 10.5, weight: .medium))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .minimumScaleFactor(0.85)
+            .foregroundStyle(info.color)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, Self.edgeInset + Self.buttonSize + Self.sectionGap)
+            .padding(.trailing, Self.edgeInset)
+            .accessibilityLabel(info.text)
+    }
+
+    private var listeningCaptionInfo: (text: String, color: Color) {
+        let muted = Color.white.opacity(0.62)
+        if appState.modelStatus == .loading {
+            return ("Loading model… keep talking", DictateTheme.processing)
+        }
+        if appState.promptRecording {
+            return ("Prompt draft · you review it before it’s inserted", DictateTheme.prompt)
+        }
+        if !appState.autoPaste {
+            return ("Copy only · text goes to the clipboard", muted)
+        }
+        switch appState.liveTypingStatus {
+        case .stalled:
+            return ("Not typing — click a text field (text will be copied)", DictateTheme.attention)
+        case .noTarget:
+            return ("No text field — will copy on stop", DictateTheme.attention)
+        case .typing, .inactive:
+            break
+        }
+        if let target = appState.activeTarget {
+            let field = target.fieldLabel.flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
+            let lock = appState.isTargetLocked ? " (locked)" : ""
+            return ("→ \(target.appName)\(field)\(lock)", muted)
+        }
+        if appState.outputMode == .streamLive {
+            return ("Click a text field to type into it", muted)
+        }
+        return ("Pastes into the focused field when you stop", muted)
     }
 
     private var hairlineDivider: some View {
@@ -346,18 +446,28 @@ struct PillView: View {
         }
     }
 
-    private var promptButton: some View {
-        let active = appState.promptRecording
-        let help = active ? "Use plain dictation" : "Enhance prompt with \(appState.promptProvider.name)"
-        return pillButton(
-            "sparkles",
-            help,
-            color: active ? .black : DictateTheme.prompt,
-            solidFill: active ? DictateTheme.prompt : nil
-        ) {
-            appState.togglePromptRecording()
+    @ViewBuilder private var promptButton: some View {
+        if appState.availablePromptProviders.isEmpty {
+            pillButton(
+                "sparkles",
+                "Enhance prompt needs Codex or Claude Code · Open settings",
+                color: .white.opacity(0.32)
+            ) {
+                appState.onOpenSettings?(.enhance)
+            }
+        } else {
+            let active = appState.promptRecording
+            let help = active ? "Use plain dictation" : "Enhance prompt with \(appState.promptProvider.name)"
+            pillButton(
+                "sparkles",
+                help,
+                color: active ? .black : DictateTheme.prompt,
+                solidFill: active ? DictateTheme.prompt : nil
+            ) {
+                appState.togglePromptRecording()
+            }
+            .accessibilityValue(active ? "On" : "Off")
         }
-        .accessibilityValue(active ? "On" : "Off")
     }
 
     private var muteButton: some View {
@@ -415,6 +525,7 @@ struct PillView: View {
         Button {
             presentation.onTooltipDismiss?()
             appState.undoLastDictation()
+            appState.dismissCompletion()
         } label: {
             HStack(spacing: 4) {
                 pillSymbol("arrow.uturn.backward", size: 10.5)
@@ -427,20 +538,58 @@ struct PillView: View {
         }
         .buttonStyle(PillCircleButtonStyle(size: Self.buttonSize, fixedCircle: false))
         .accessibilityLabel("Undo last dictation")
-        .pillHoverTooltip("Undo last dictation (Right ⌥ + ⌫)", presentation: presentation)
+        .pillHoverTooltip("Undo last dictation (\(appState.shortcut.undoLabel))", presentation: presentation)
+    }
+
+    private func textButton(_ title: String, help: String, action: @escaping () -> Void) -> some View {
+        Button {
+            presentation.onTooltipDismiss?()
+            action()
+        } label: {
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .fixedSize()
+                .foregroundStyle(.white.opacity(0.92))
+                .padding(.horizontal, 10)
+        }
+        .buttonStyle(PillCircleButtonStyle(size: Self.buttonSize, fixedCircle: false, tint: DictateTheme.attention))
+        .accessibilityLabel(help)
+        .pillHoverTooltip(help, presentation: presentation)
     }
 
     @ViewBuilder private var shortcut: some View {
         switch appState.modelStatus {
         case .loading:
-            Text("Loading").foregroundStyle(DictateTheme.processing)
+            Text("Loading model…").foregroundStyle(DictateTheme.processing)
         case .downloading(let progress):
-            Text("\(Int(progress * 100))%").foregroundStyle(DictateTheme.processing)
+            Text("Downloading model \(Int(progress * 100))%")
+                .monospacedDigit()
+                .foregroundStyle(DictateTheme.processing)
         case .error(let message):
-            Text("Error").foregroundStyle(DictateTheme.failure).help(message)
+            Button {
+                presentation.onTooltipDismiss?()
+                if appState.canRedownloadModel { appState.redownloadModel() } else { appState.loadAndWarmModel() }
+            } label: {
+                HStack(spacing: 5) {
+                    pillSymbol("exclamationmark.triangle.fill", size: 11)
+                    Text(appState.modelDownloadError != nil ? "Download failed · Retry" : "Model error · Retry")
+                        .fontWeight(.semibold)
+                        .minimumScaleFactor(0.8)
+                }
+                .foregroundStyle(DictateTheme.failure)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Voice model failed: \(message). Retry")
+            .pillHoverTooltip(message, presentation: presentation)
         case .ready, .standby:
-            Text(appState.isHotkeyRegistered ? appState.shortcut.displayLabel : "Ready")
-                .fontWeight(.semibold)
+            if appState.isHotkeyRegistered {
+                Text(appState.activationMode == .hold ? "Hold \(appState.shortcut.displayLabel)" : appState.shortcut.displayLabel)
+                    .fontWeight(.semibold)
+                    .minimumScaleFactor(0.8)
+            } else {
+                Text("Ready").fontWeight(.semibold)
+            }
         }
     }
 
@@ -492,6 +641,7 @@ private struct PillHoverTooltipModifier: ViewModifier {
                 proxy.frame(in: .named("pillBar")).midX
             } action: { midX = $0 }
             .onHover { hovering in
+                guard !text.isEmpty else { return }
                 if hovering {
                     presentation.onTooltipHover?(text, midX)
                 } else {

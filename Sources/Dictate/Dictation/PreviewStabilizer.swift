@@ -169,8 +169,8 @@ struct PreviewStabilizer {
 
         if committedUpdate == nil {
             if settled && exactFullMatch && confirmedWordCount >= 2 {
-                let withoutTentativePeriod = Self.stripTentativeTrailingPeriod(confirmed)
-                if promoteToCommitted(withoutTentativePeriod) {
+                confirmed = Self.stripFalseTerminators(in: confirmed, after: committedWordCount)
+                if promoteToCommitted(Self.stripTentativeTrailingPunctuation(confirmed)) {
                     committedUpdate = committed
                 }
             } else if promoteAvailableCommit() {
@@ -188,7 +188,8 @@ struct PreviewStabilizer {
     mutating func settleStep(commitTrailingPeriod: Bool = true) -> Update {
         guard !candidate.isEmpty else { return Update(confirmed: nil, committed: nil) }
         let anchored = applyCommittedPrefix(to: candidate)
-        let target = commitTrailingPeriod ? anchored : Self.stripTentativeTrailingPeriod(anchored)
+        let cleaned = Self.stripFalseTerminators(in: anchored, after: committedWordCount)
+        let target = commitTrailingPeriod ? cleaned : Self.stripTentativeTrailingPunctuation(cleaned)
         let words = target.split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return Update(confirmed: nil, committed: nil) }
         guard committed.isEmpty || target.hasPrefix(committed) else {
@@ -213,7 +214,37 @@ struct PreviewStabilizer {
                 return (finalText, true)
             }
         }
+        if let corrected = punctuationCorrectedFinal(finalText) {
+            return (corrected, false)
+        }
         return (applyCommittedPrefix(to: finalText), false)
+    }
+
+    /// When the final pass has the same words as the committed prefix, it may still fix their punctuation
+    /// and case: it has the context to the right that the live commit lacked. A committed sentence end is
+    /// kept only where the final drops it yet still starts a capitalised word after it.
+    private func punctuationCorrectedFinal(_ finalText: String) -> String? {
+        guard committedWordCount > 0, committedKeys.count == committedWordCount else { return nil }
+        let committedWords = committed.split(whereSeparator: \.isWhitespace)
+        let finalWords = finalText.split(whereSeparator: \.isWhitespace)
+        guard committedWords.count == committedWordCount, finalWords.count >= committedWordCount else { return nil }
+        for i in 0..<committedWordCount where Self.key(finalWords[i]) != committedKeys[i] {
+            return nil
+        }
+        var result = ""
+        var cursor = finalText.startIndex
+        for i in 0..<committedWordCount where committedWords[i] != finalWords[i] {
+            let keepCommitted = Self.endsWithSentenceTerminator(committedWords[i])
+                && !Self.endsWithSentenceTerminator(finalWords[i])
+                && i + 1 < finalWords.count
+                && Self.startsUppercase(finalWords[i + 1])
+            guard keepCommitted else { continue }
+            result += finalText[cursor..<finalWords[i].startIndex]
+            result += committedWords[i]
+            cursor = finalWords[i].endIndex
+        }
+        result += finalText[cursor...]
+        return result
     }
 
     private mutating func promoteToCommitted(_ target: String) -> Bool {
@@ -227,11 +258,38 @@ struct PreviewStabilizer {
         return true
     }
 
-    static func stripTentativeTrailingPeriod(_ text: String) -> String {
-        guard text.hasSuffix("."),
-              let lastWord = text.split(whereSeparator: \.isWhitespace).last,
-              endsWithSentencePeriod(lastWord) else { return text }
-        return String(text.dropLast())
+    /// Drops the punctuation the model guessed after the last word without hearing what follows
+    /// (`.`, `?`, `!`, `,`, `;`, `:`). Abbreviations and ellipses are kept.
+    static func stripTentativeTrailingPunctuation(_ text: String) -> String {
+        guard let lastWord = text.split(whereSeparator: \.isWhitespace).last,
+              let range = tentativeTrailingPunctuation(in: lastWord) else { return text }
+        return String(text[..<range.lowerBound]) + String(text[range.upperBound...])
+    }
+
+    private static func tentativeTrailingPunctuation(in word: Substring) -> Range<String.Index>? {
+        let start = trailingPunctuationStart(of: word, in: ".?!,;:")
+        guard start < word.endIndex, word[..<start].contains(where: { $0.isLetter || $0.isNumber }) else { return nil }
+        let run = word[start...]
+        guard !run.contains("..") else { return nil }
+        if run.first == "." && !endsWithSentencePeriod(word[...start]) {
+            let afterPeriod = word.index(after: start)
+            return afterPeriod < word.endIndex ? afterPeriod..<word.endIndex : nil
+        }
+        return start..<word.endIndex
+    }
+
+    private static func trailingPunctuationStart(of word: Substring, in marks: String) -> String.Index {
+        var start = word.endIndex
+        while start > word.startIndex, marks.contains(word[word.index(before: start)]) {
+            start = word.index(before: start)
+        }
+        return start
+    }
+
+    private static func endsWithSentenceTerminator(_ word: Substring) -> Bool {
+        guard let last = word.last else { return false }
+        if last == "?" || last == "!" { return word.contains(where: { $0.isLetter || $0.isNumber }) }
+        return endsWithSentencePeriod(word)
     }
 
     private static func endsWithSentencePeriod(_ word: Substring) -> Bool {
@@ -242,6 +300,19 @@ struct PreviewStabilizer {
 
     private static func startsLowercase(_ word: Substring) -> Bool {
         word.first(where: \.isLetter)?.isLowercase ?? false
+    }
+
+    private static func startsUppercase(_ word: Substring) -> Bool {
+        word.first(where: \.isLetter)?.isUppercase ?? false
+    }
+
+    /// Same rule as live typing: lower-case a capitalised ordinary word, but never "I" or an acronym.
+    private static func shouldLowercase(_ word: Substring) -> Bool {
+        guard let first = word.first, first.isUppercase else { return false }
+        let letters = word.prefix(while: { $0.isLetter || $0 == "'" || $0 == "’" })
+        if letters == "I" || letters.hasPrefix("I'") || letters.hasPrefix("I’") { return false }
+        let rest = letters.dropFirst()
+        return !rest.isEmpty && rest.allSatisfy { !$0.isUppercase }
     }
 
     private mutating func promoteAvailableCommit() -> Bool {
@@ -261,11 +332,11 @@ struct PreviewStabilizer {
         let endIndex = words[maxCommitIndex].endIndex
         var nextCommitted = String(confirmed[..<endIndex])
 
-        if Self.isFalsePeriodBeforeLowercase(words: words, index: maxCommitIndex), nextCommitted.hasSuffix(".") {
-            nextCommitted = String(nextCommitted.dropLast())
+        if Self.isFalseTerminatorBeforeLowercase(words: words, index: maxCommitIndex) {
+            nextCommitted = String(confirmed[..<Self.trailingPunctuationStart(of: words[maxCommitIndex], in: ".?!")])
         }
         if committedWordCount < maxCommitIndex,
-           let cleanSpan = Self.stripFalseMidSentencePeriods(in: confirmed, words: words, from: committedWordCount, through: maxCommitIndex) {
+           let cleanSpan = Self.stripFalseMidSentenceTerminators(in: confirmed, words: words, from: committedWordCount, through: maxCommitIndex) {
             nextCommitted = cleanSpan
         }
 
@@ -282,26 +353,35 @@ struct PreviewStabilizer {
         return true
     }
 
-    private static func isFalsePeriodBeforeLowercase(words: [Substring], index: Int) -> Bool {
-        index + 1 < words.count && endsWithSentencePeriod(words[index]) && startsLowercase(words[index + 1])
+    private static func isFalseTerminatorBeforeLowercase(words: [Substring], index: Int) -> Bool {
+        index + 1 < words.count && endsWithSentenceTerminator(words[index]) && startsLowercase(words[index + 1])
     }
 
-    private static func stripFalseMidSentencePeriods(
+    /// Removes every sentence end followed by a lower-case word in the not yet committed words.
+    private static func stripFalseTerminators(in text: String, after committedWordCount: Int) -> String {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        guard committedWordCount < words.count - 1,
+              let clean = stripFalseMidSentenceTerminators(in: text, words: words, from: committedWordCount, through: words.count - 1)
+        else { return text }
+        return clean + String(text[words[words.count - 1].endIndex...])
+    }
+
+    private static func stripFalseMidSentenceTerminators(
         in text: String,
         words: [Substring],
         from startWord: Int,
         through endWord: Int
     ) -> String? {
         var falseIndices: [Int] = []
-        for i in startWord...endWord where isFalsePeriodBeforeLowercase(words: words, index: i) {
+        for i in startWord...endWord where isFalseTerminatorBeforeLowercase(words: words, index: i) {
             falseIndices.append(i)
         }
         guard !falseIndices.isEmpty else { return nil }
         var result = ""
         var cursor = text.startIndex
         for i in falseIndices {
-            let periodIdx = text.index(before: words[i].endIndex)
-            result += text[cursor..<periodIdx]
+            let terminatorStart = trailingPunctuationStart(of: words[i], in: ".?!")
+            result += text[cursor..<terminatorStart]
             cursor = words[i].endIndex
         }
         result += text[cursor..<words[endWord].endIndex]
@@ -319,11 +399,16 @@ struct PreviewStabilizer {
             return false
         }
         let endIndex = words[commitEndWordIndex].endIndex
-        let nextCommitted = String(confirmed[..<endIndex])
+        var nextCommitted = String(confirmed[..<endIndex])
+        if committedWordCount < commitEndWordIndex,
+           let cleanSpan = Self.stripFalseMidSentenceTerminators(in: confirmed, words: words, from: committedWordCount, through: commitEndWordIndex - 1) {
+            nextCommitted = cleanSpan + String(confirmed[words[commitEndWordIndex - 1].endIndex..<endIndex])
+        }
         guard nextCommitted != committed, nextCommitted.hasPrefix(committed) else { return false }
         committed = nextCommitted
         committedWordCount = commitEndWordIndex + 1
         committedKeys = words.prefix(committedWordCount).map(Self.key)
+        confirmed = committed + String(confirmed[endIndex...])
         return true
     }
 
@@ -364,9 +449,7 @@ struct PreviewStabilizer {
             if gap.contains("\n") { return true }
         }
 
-        let word = words[index]
-        if word.last == "?" || word.last == "!" { return true }
-        return endsWithSentencePeriod(word) && !isFalsePeriodBeforeLowercase(words: words, index: index)
+        return endsWithSentenceTerminator(words[index]) && !isFalseTerminatorBeforeLowercase(words: words, index: index)
     }
 
     private func applyCommittedPrefix(to text: String) -> String {
@@ -375,19 +458,28 @@ struct PreviewStabilizer {
         guard !words.isEmpty else { return committed }
 
         func join(at endIdx: Int) -> String {
-            let trailing = String(text[words[endIdx].endIndex...])
-            if let committedLast = committed.last,
-               !".?!,;:".contains(committedLast),
-               let boundaryLast = words[endIdx].last,
-               ".?!,;:".contains(boundaryLast),
-               !words[endIdx].hasSuffix("..") {
-                let isFalsePeriodBeforeLowercase = boundaryLast == "." && endIdx + 1 < words.count
-                    && Self.startsLowercase(words[endIdx + 1])
-                if !isFalsePeriodBeforeLowercase {
-                    return committed + String(boundaryLast) + trailing
+            let boundary = words[endIdx]
+            var head = committed
+            let committedEndsInPunctuation = committed.last.map { ".?!,;:".contains($0) } ?? false
+            let boundaryTerminates = Self.endsWithSentenceTerminator(boundary)
+            if !committedEndsInPunctuation, let boundaryLast = boundary.last,
+               ".?!,;:".contains(boundaryLast), !boundary.hasSuffix("..") {
+                let isFalseTerminator = boundaryTerminates && Self.isFalseTerminatorBeforeLowercase(words: words, index: endIdx)
+                if !isFalseTerminator {
+                    head += String(boundary[Self.trailingPunctuationStart(of: boundary, in: ".?!,;:")...])
                 }
             }
-            return committed + trailing
+            guard endIdx + 1 < words.count else { return head + String(text[boundary.endIndex...]) }
+            let next = words[endIdx + 1]
+            var nextWord = String(next)
+            let headEndsSentence = head.split(whereSeparator: \.isWhitespace).last.map(Self.endsWithSentenceTerminator) ?? false
+            if headEndsSentence, Self.startsLowercase(next), let letter = nextWord.firstIndex(where: \.isLetter) {
+                nextWord.replaceSubrange(letter...letter, with: nextWord[letter].uppercased())
+            } else if !headEndsSentence, let headLast = head.last, ",;:".contains(headLast),
+                      boundaryTerminates, Self.shouldLowercase(next) {
+                nextWord = nextWord.prefix(1).lowercased() + nextWord.dropFirst()
+            }
+            return head + String(text[boundary.endIndex..<next.startIndex]) + nextWord + String(text[next.endIndex...])
         }
 
         if words.count >= committedWordCount {

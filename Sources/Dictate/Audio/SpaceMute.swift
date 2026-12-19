@@ -59,14 +59,29 @@ final class SpaceMute {
         }
     }
 
+    /// Another key went down while Space is held but before it became a mute: the user is typing,
+    /// so send the held Space first and then this key, keeping their order ("hello world", not "hellow orld").
+    private func releaseHeldSpace(before event: CGEvent) -> Bool {
+        guard let held = downEvent, !muted, let key = event.copy() else { return true }
+        holdTask?.cancel()
+        holdTask = nil
+        downEvent = nil
+        for keyEvent in [held, key] {
+            keyEvent.setIntegerValueField(.eventSourceUserData, value: Self.replayMarker)
+            keyEvent.post(tap: .cgSessionEventTap)
+        }
+        return false
+    }
+
     private func shouldPass(_ type: CGEventType, event: CGEvent) -> Bool {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             resetKey()
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return true
         }
-        guard event.getIntegerValueField(.eventSourceUserData) != Self.replayMarker,
-              event.getIntegerValueField(.keyboardEventKeycode) == kVK_Space else {
+        guard event.getIntegerValueField(.eventSourceUserData) != Self.replayMarker else { return true }
+        guard event.getIntegerValueField(.keyboardEventKeycode) == kVK_Space else {
+            if type == .keyDown { return releaseHeldSpace(before: event) }
             return true
         }
 
