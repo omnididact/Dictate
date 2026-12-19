@@ -75,7 +75,8 @@ final class DictationSession {
     }
 
     static let defaultPreviewInterval: Duration = .milliseconds(180)
-    static let defaultIdleUnloadDelay: Duration = .seconds(1800)
+    /// nil keeps the model loaded, so pressing the dictation key never waits for a reload.
+    static let defaultIdleUnloadDelay: Duration? = nil
     static let warmUpTimeout: Duration = .seconds(20)
     static let previewFailureLimit = 5
     private static let previewMinNewSamples = (ParakeetEngine.sampleRate * 3) / 20
@@ -490,6 +491,9 @@ final class DictationSession {
         logger.info("Unloaded Parakeet models while idle")
     }
 
+    /// Frees the model only when the system is critically short of memory, and only for people who
+    /// opted into unloading. Routine pressure warnings are common on a busy Mac and would make the
+    /// next dictation wait for a reload.
     private func handleMemoryPressure() {
         guard idleUnloadDelay != nil, capture == nil, !isFinishing, heldTranscription == nil else { return }
         cancelIdleUnload()
@@ -732,12 +736,12 @@ private final class MeterMailbox: @unchecked Sendable {
     }
 }
 
-/// Calls `handler` on the main actor when the system reports memory pressure.
+/// Calls `handler` on the main actor when the system reports critical memory pressure.
 private final class MemoryPressureMonitor {
     private let source: DispatchSourceMemoryPressure
 
     init(handler: @escaping @MainActor @Sendable () -> Void) {
-        source = DispatchSource.makeMemoryPressureSource(eventMask: .warning, queue: .main)
+        source = DispatchSource.makeMemoryPressureSource(eventMask: .critical, queue: .main)
         source.setEventHandler {
             MainActor.assumeIsolated { handler() }
         }
