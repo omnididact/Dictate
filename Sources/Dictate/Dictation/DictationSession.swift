@@ -157,6 +157,7 @@ final class DictationSession {
     private let audio: any DictationAudio
     private let transcriber: any DictationTranscriber
     private let previewInterval: Duration
+    private let clock: any Clock<Duration>
     private var capture: Capture?
     private struct PreviewCache {
         var offset = 0
@@ -187,7 +188,7 @@ final class DictationSession {
     @ObservationIgnored private var consecutivePreviewFailures = 0
     private var warmUpTask: Task<Void, Never>?
     @ObservationIgnored private var isUnloading = false
-    private var previewTask: Task<Void, Never>?
+    private(set) var previewTask: Task<Void, Never>?
     private var idleUnloadTask: Task<Void, Never>?
     @ObservationIgnored private var memoryPressure: MemoryPressureMonitor?
     private let logger = Logger(subsystem: "io.github.omnididact.Dictate", category: "Dictation")
@@ -196,11 +197,13 @@ final class DictationSession {
         audio: any DictationAudio = AudioRecorder(),
         transcriber: any DictationTranscriber = ParakeetEngine(modelsRoot: ModelDownload.modelsRoot),
         previewInterval: Duration = DictationSession.defaultPreviewInterval,
-        idleUnloadDelay: Duration? = DictationSession.defaultIdleUnloadDelay
+        idleUnloadDelay: Duration? = DictationSession.defaultIdleUnloadDelay,
+        clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.audio = audio
         self.transcriber = transcriber
         self.previewInterval = previewInterval
+        self.clock = clock
         self.idleUnloadDelay = idleUnloadDelay
         self.memoryPressure = MemoryPressureMonitor { [weak self] in
             self?.handleMemoryPressure()
@@ -471,8 +474,8 @@ final class DictationSession {
               !isFinishing,
               warmUpTask == nil else { return }
 
-        idleUnloadTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
+        idleUnloadTask = Task { [weak self, clock] in
+            try? await clock.sleep(for: delay)
             guard !Task.isCancelled, let self else { return }
             await self.unloadIfIdle()
         }
@@ -510,6 +513,11 @@ final class DictationSession {
     }
 
     private func startPreview(for capture: Capture) {
+        let clock = clock
+        startPreview(for: capture, on: clock)
+    }
+
+    private func startPreview<C: Clock<Duration>>(for capture: Capture, on clock: C) {
         previewTask?.cancel()
         let interval = previewInterval
         previewTask = Task { [weak self] in
@@ -517,12 +525,12 @@ final class DictationSession {
             var hadSpeechSinceLastPreview = false
             var awaitingSettle = false
             var idleTicks = 0
-            var next = ContinuousClock.now + interval
+            var next = clock.now.advanced(by: interval)
             while !Task.isCancelled {
-                try? await Task.sleep(until: next, clock: .continuous)
+                try? await clock.sleep(until: next, tolerance: nil)
                 guard !Task.isCancelled, let self, livePreviewEnabled else { return }
                 let tailCount = max(0, previousCount - cache.offset)
-                next = .now + Self.adaptivePreviewInterval(base: interval, tailSampleCount: tailCount)
+                next = clock.now.advanced(by: Self.adaptivePreviewInterval(base: interval, tailSampleCount: tailCount))
                 guard modelStatus == .ready else { continue }
 
                 let isTranscript = capture.destination == .transcript
