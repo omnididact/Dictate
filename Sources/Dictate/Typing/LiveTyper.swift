@@ -470,6 +470,7 @@ final class LiveTyper {
         if LiveTypingText.looselyEqual(actual, attempted) {
             range.length = length
             fieldLength = value.length
+            placeCaretAfterTypedText(in: field)
             return .attemptLanded(actual)
         }
         guard !typed.isEmpty, LiveTypingText.looselyEqual(actual, typed) else { return .lost }
@@ -586,12 +587,7 @@ final class LiveTyper {
            readSlice(of: field, inserted, fullValue: fullAfter) == text {
             range.length = inserted.length
             fieldLength = afterLength
-            if target.location + target.length < range.location + ours.length {
-                var caret = CFRange(location: range.location + inserted.length, length: 0)
-                if let value = AXValueCreate(.cfRange, &caret) {
-                    _ = AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value)
-                }
-            }
+            placeCaretAfterTypedText(in: field)
             return .done
         }
         if let fullBefore, let fullAfter {
@@ -599,6 +595,17 @@ final class LiveTyper {
         }
         let unchanged = afterLength == beforeLength && readSlice(of: field, ours, fullValue: fullAfter) == current
         return unchanged ? .unchanged : .conflict
+    }
+
+    /// Leaves the caret right after the dictated text. Some apps keep it where the write started,
+    /// or where a kept suffix begins, so after a final "." it would sit one character back.
+    private func placeCaretAfterTypedText(in field: AXUIElement) {
+        let end = range.location + range.length
+        if let caret = Self.selectedRange(of: field), caret.location == end, caret.length == 0 { return }
+        var caret = CFRange(location: end, length: 0)
+        if let value = AXValueCreate(.cfRange, &caret) {
+            _ = AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value)
+        }
     }
 
     static func focusedElement(in pid: pid_t) -> AXUIElement? {
