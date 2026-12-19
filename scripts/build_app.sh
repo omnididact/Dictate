@@ -45,6 +45,13 @@ cp -R "$(dirname "${BIN_PATH}")/Sparkle.framework" "${CONTENTS_DIR}/Frameworks/"
 install_name_tool -add_rpath "@executable_path/../Frameworks" "${MACOS_DIR}/${APP_NAME}"
 cp "${ICON_DIR}/Dictate.icns" "${RESOURCES_DIR}/"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
+# Debug symbols hold absolute build paths (/Users/<name>/...). Drop them so the
+# published app doesn't reveal the build machine's user name or folders.
+strip -S "${MACOS_DIR}/${APP_NAME}"
+if LC_ALL=C grep -aqF -e "${HOME}/" -e "${ROOT_DIR}/" "${MACOS_DIR}/${APP_NAME}"; then
+    echo "Error: the app binary still contains a path under ${HOME}; refusing to package it." >&2
+    exit 1
+fi
 
 cat > "${CONTENTS_DIR}/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
