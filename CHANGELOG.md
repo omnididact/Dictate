@@ -2,6 +2,12 @@
 
 Each release lists what changed for people who use Dictate.
 
+## Unreleased
+
+### Fixed
+
+- Pressing the dictation shortcut no longer shows “Loading model…” and makes you wait every so often. The model now stays loaded by default instead of unloading after a period of idle time, and it is no longer unloaded on routine memory-pressure warnings, only when macOS is critically short of memory and you chose an idle timeout. If you set a timeout earlier, you can switch it to Never in Settings › Local engine › Unload when idle.
+
 ## 1.1.0
 
 ### Fixed
