@@ -2,7 +2,7 @@
 
 Each release lists what changed for people who use Dictate.
 
-## Unreleased
+## 1.1.0
 
 ### Fixed
 
