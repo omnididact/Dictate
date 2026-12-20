@@ -548,8 +548,9 @@ struct DictationArchitectureTests {
     @Test func idleUnloadWaitsForTheFullDelayOnTheInjectedClock() async {
         let transcriber = CountingTranscriber()
         let clock = ManualClock()
+        let delay = Duration.seconds(1800)
         let session = DictationSession(audio: FixtureAudio(), transcriber: transcriber,
-                                       clock: clock)
+                                       idleUnloadDelay: delay, clock: clock)
         defer {
             session.idleUnloadDelay = nil
             session.cancel()
@@ -558,7 +559,7 @@ struct DictationArchitectureTests {
         session.warmUp()
         await clock.waitForSleepers()
 
-        clock.advance(by: DictationSession.defaultIdleUnloadDelay - .seconds(1))
+        clock.advance(by: delay - .seconds(1))
         await drainMainActor()
         #expect(clock.sleeperCount == 1)
         #expect(session.modelStatus == .ready)
