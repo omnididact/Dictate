@@ -7,11 +7,14 @@ import Testing
 @testable import ParakeetCore
 
 @MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct DictationArchitectureTests {
     @Test func sessionKeepsPreviewAndFinalFormattingFromStart() async throws {
         let audio = FixtureAudio()
-        let session = DictationSession(audio: audio, transcriber: FixtureTranscriber())
+        let clock = ManualClock()
+        let session = DictationSession(audio: audio, transcriber: FixtureTranscriber(), idleUnloadDelay: nil, clock: clock)
         session.warmUp()
+        await waitUntil { session.modelStatus == .ready }
         var formatting = TranscriptFormatting(
             dictionary: [DictionaryEntry(heardAs: "quick fox", spelling: "QuickFox")], spokenPrefix: "literal"
         )
@@ -21,10 +24,8 @@ struct DictationArchitectureTests {
         )
         #expect(try !session.start(deviceID: nil, destination: .transcript, formatting: formatting))
 
-        for _ in 0..<30 {
-            if !session.previewCandidate.isEmpty { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        await clock.waitForSleepers()
+        await clock.tick()
         #expect(session.previewCandidate == "QuickFox, hello.")
 
         let result = try await session.finish()
@@ -41,18 +42,21 @@ struct DictationArchitectureTests {
 
     @Test func stoppingCancelsInFlightPreviewAndDropsItsText() async throws {
         let transcriber = StalePreviewTranscriber()
-        let session = DictationSession(audio: FixtureAudio(), transcriber: transcriber)
+        let clock = ManualClock()
+        let session = DictationSession(audio: FixtureAudio(), transcriber: transcriber, idleUnloadDelay: nil, clock: clock)
         session.warmUp()
+        await waitUntil { session.modelStatus == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: TranscriptFormatting(dictionary: [], spokenPrefix: nil)))
-        var waits = 0
-        while await !transcriber.previewStarted, waits < 60 {
-            waits += 1
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        #expect(await transcriber.previewStarted)
+        await clock.waitForSleepers()
+        clock.advance(by: DictationSession.defaultPreviewInterval)
+        let previewTask = try #require(session.previewTask)
+        defer { previewTask.cancel() }
+        await transcriber.waitForPreviewStart()
 
         _ = try await session.finish()
-        try await Task.sleep(for: .milliseconds(100))
+        try #require(previewTask.isCancelled)
+        await previewTask.value
+        #expect(session.previewCandidate.isEmpty)
         #expect(await transcriber.previewSawCancel)
         #expect(session.liveTranscript.isEmpty)
     }
@@ -177,29 +181,36 @@ struct DictationArchitectureTests {
 
     @Test func idleTimeoutUnloadsModelAndNextDictationReloadsIt() async throws {
         let transcriber = CountingTranscriber()
+        let clock = ManualClock()
         let session = DictationSession(
             audio: FixtureAudio(),
             transcriber: transcriber,
             previewInterval: .milliseconds(40),
-            idleUnloadDelay: .milliseconds(80)
+            idleUnloadDelay: .milliseconds(80),
+            clock: clock
         )
+        defer {
+            session.idleUnloadDelay = nil
+            session.cancel()
+            #expect(clock.sleeperCount == 0)
+        }
         session.warmUp()
 
-        for _ in 0..<40 {
-            if session.modelStatus == .standby { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        await clock.waitForSleepers()
+        clock.advance(by: .milliseconds(80))
+        await transcriber.waitFor(unloads: 1)
         #expect(session.modelStatus == .standby)
         #expect(await transcriber.warmUps == 1)
         #expect(await transcriber.unloads == 1)
 
         let formatting = TranscriptFormatting(dictionary: [], spokenPrefix: nil)
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: formatting))
-        for _ in 0..<60 {
-            if await transcriber.warmUps == 2 { break }
-            try await Task.sleep(for: .milliseconds(10))
+        await waitUntil { session.modelStatus == .ready }
+        await clock.waitForSleepers()
+        for _ in 0..<3 {
+            await clock.tick(by: .milliseconds(80))
         }
-        try await Task.sleep(for: .milliseconds(120))
+        #expect(clock.sleeperCount == 1)
         #expect(await transcriber.warmUps == 2)
         #expect(await transcriber.unloads == 1)
 
@@ -209,32 +220,33 @@ struct DictationArchitectureTests {
         }
         #expect(entry.text == "hello world")
 
-        for _ in 0..<40 {
-            if session.modelStatus == .standby { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        await clock.waitForSleepers()
+        clock.advance(by: .milliseconds(80))
+        await transcriber.waitFor(unloads: 2)
         #expect(session.modelStatus == .standby)
         #expect(await transcriber.unloads == 2)
     }
 
     @Test func disablingLivePreviewSkipsPreviewInference() async throws {
         let transcriber = CountingTranscriber()
+        let clock = ManualClock()
         let session = DictationSession(
             audio: FixtureAudio(),
             transcriber: transcriber,
             previewInterval: .milliseconds(30),
-            idleUnloadDelay: nil
+            idleUnloadDelay: nil,
+            clock: clock
         )
         session.livePreviewEnabled = false
         session.warmUp()
-        for _ in 0..<20 {
-            if session.modelStatus == .ready { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await waitUntil { session.modelStatus == .ready }
 
         let formatting = TranscriptFormatting(dictionary: [], spokenPrefix: nil)
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: formatting))
-        try await Task.sleep(for: .milliseconds(120))
+        await drainMainActor()
+        #expect(clock.sleeperCount == 0)
+        clock.advance(by: .milliseconds(120))
+        await drainMainActor()
         #expect(session.liveTranscript.isEmpty)
         #expect(await transcriber.transcriptions == 0)
 
@@ -245,12 +257,18 @@ struct DictationArchitectureTests {
     @Test func silentStopSkipsInferenceEvenIfTheModelWouldInventText() async throws {
         let audio = StreamingFixtureAudio()
         let engine = CountingTranscriber()
-        let session = DictationSession(audio: audio, transcriber: engine, previewInterval: .milliseconds(10))
+        let clock = ManualClock()
+        let session = DictationSession(audio: audio, transcriber: engine, previewInterval: .milliseconds(10),
+                                       idleUnloadDelay: nil, clock: clock)
         session.warmUp()
+        await waitUntil { session.modelStatus == .ready }
         try #require(try session.start(deviceID: nil, destination: .transcript,
                                        formatting: .init(dictionary: [], spokenPrefix: nil)))
+        await clock.waitForSleepers()
         audio.append(value: 0, count: 16_000)
-        try await Task.sleep(for: .milliseconds(65))
+        for _ in 0..<6 {
+            await clock.tick()
+        }
         let outcome = try await session.finish()
         #expect(outcome == nil)
         #expect(await engine.transcriptions == 0)
@@ -258,16 +276,21 @@ struct DictationArchitectureTests {
 
     @Test func inventedFillerCannotBeTypedOrDelivered() async throws {
         let audio = StreamingFixtureAudio()
+        let clock = ManualClock()
         let session = DictationSession(audio: audio, transcriber: ScriptedTranscriber(guesses: ["Okay.", "Okay.", "Um, okay."]),
-                                       previewInterval: .milliseconds(10))
+                                       previewInterval: .milliseconds(10), idleUnloadDelay: nil, clock: clock)
         var updates: [String] = []
         session.onTranscriptPreview = { updates.append($0) }
         session.warmUp()
+        await waitUntil { session.modelStatus == .ready }
         try #require(try session.start(deviceID: nil, destination: .transcript,
                                        formatting: .init(dictionary: [], spokenPrefix: nil)))
+        await clock.waitForSleepers()
         for _ in 0..<3 {
             audio.append(value: 0.2, count: 8_000)
-            try await Task.sleep(for: .milliseconds(50))
+            for _ in 0..<5 {
+                await clock.tick()
+            }
         }
         let outcome = try await session.finish()
         #expect(outcome == nil)
@@ -277,6 +300,7 @@ struct DictationArchitectureTests {
     @Test func silenceTimerWaitsForSpeechAndIgnoresMute() async throws {
         let audio = StreamingFixtureAudio()
         let session = DictationSession(audio: audio, transcriber: CountingTranscriber())
+        session.livePreviewEnabled = false
         session.silenceTimeout = 1.5
         var stops = 0
         session.onPause = { stops += 1 }
@@ -287,59 +311,55 @@ struct DictationArchitectureTests {
         levels(SpeechMeter.rest, 3.0)
         levels([0.3], 3.3)
         levels(SpeechMeter.rest, 4.0)
-        try await Task.sleep(for: .milliseconds(20))
+        await waitUntil { session.recordingDuration == 4.0 }
         #expect(stops == 0)
         session.setMuted(true)
         levels(SpeechMeter.rest, 5.0)
-        try await Task.sleep(for: .milliseconds(20))
+        await drainMainActor()
         #expect(stops == 0)
         session.setMuted(false)
         levels(SpeechMeter.rest, 5.1)
         levels(SpeechMeter.rest, 5.3)
-        try await Task.sleep(for: .milliseconds(20))
+        await waitUntil { session.recordingDuration == 5.3 }
         #expect(stops == 1)
     }
 
     @Test func silentAudioSkipsRedundantPreviewInference() async throws {
         let audio = StreamingFixtureAudio()
         let transcriber = CountingTranscriber()
+        let clock = ManualClock()
         let session = DictationSession(
             audio: audio,
             transcriber: transcriber,
-            // Two idle ticks settle the preview, so the interval must comfortably exceed the time this
-            // test takes to append the next audio; a short one races a loaded CI machine.
             previewInterval: .milliseconds(200),
-            idleUnloadDelay: nil
+            idleUnloadDelay: nil,
+            clock: clock
         )
         session.warmUp()
-        for _ in 0..<20 {
-            if session.modelStatus == .ready { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await waitUntil { session.modelStatus == .ready }
 
         let formatting = TranscriptFormatting(dictionary: [], spokenPrefix: nil)
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: formatting))
+        await clock.waitForSleepers()
 
         audio.append(value: 0, count: 8_000)
-        try await Task.sleep(for: .milliseconds(500))
+        for _ in 0..<3 {
+            await clock.tick()
+        }
         #expect(await transcriber.transcriptions == 0)
 
         audio.append(value: 0.2, count: 8_000)
-        for _ in 0..<100 {
-            if await transcriber.transcriptions == 1 { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await clock.tick()
         #expect(await transcriber.transcriptions == 1)
 
         audio.append(value: 0, count: 8_000)
-        for _ in 0..<100 {
-            if await transcriber.transcriptions == 2 { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await clock.tick()
         #expect(await transcriber.transcriptions == 2)
 
         audio.append(value: 0, count: 8_000)
-        try await Task.sleep(for: .milliseconds(500))
+        for _ in 0..<3 {
+            await clock.tick()
+        }
         #expect(await transcriber.transcriptions == 2)
 
         session.cancel()
@@ -367,14 +387,15 @@ struct DictationArchitectureTests {
     @Test func longPreviewsOnlyRerunTheNewestChunk() async throws {
         let audio = StreamingFixtureAudio()
         let transcriber = LengthRecordingTranscriber()
-        let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(20))
+        let clock = ManualClock()
+        let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(20),
+                                       idleUnloadDelay: nil, clock: clock)
         session.warmUp()
+        await waitUntil { session.modelStatus == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: TranscriptFormatting(dictionary: [], spokenPrefix: nil)))
+        await clock.waitForSleepers()
         audio.append(value: 0.2, count: ParakeetEngine.sampleRate * 40)
-        for _ in 0..<100 {
-            if await transcriber.lengths.count >= 3 { break }
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        await clock.tick()
         let lengths = await transcriber.lengths
         #expect(lengths.count == 3)
         #expect(lengths.allSatisfy { $0 <= ParakeetEngine.maxChunkSamples })
@@ -385,16 +406,17 @@ struct DictationArchitectureTests {
     @Test func finalPassReusesOnlyCompleteChunksAndIncludesFreshAudio() async throws {
         let audio = StreamingFixtureAudio()
         let transcriber = LengthRecordingTranscriber()
-        let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(15))
+        let clock = ManualClock()
+        let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(15),
+                                       idleUnloadDelay: nil, clock: clock)
         let formatting = TranscriptFormatting(dictionary: [], spokenPrefix: nil)
         session.warmUp()
+        await waitUntil { session.modelStatus == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: formatting))
+        await clock.waitForSleepers()
         let rate = ParakeetEngine.sampleRate
         audio.append(value: 0.2, count: rate * 40)
-        for _ in 0..<100 {
-            if !session.previewCandidate.isEmpty { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await clock.tick()
         #expect(session.previewCandidate == "chunk1 chunk2 chunk3")
         audio.append(value: 0.2, count: rate / 2)
         guard case .transcript(let entry) = try await session.finish() else {
@@ -422,14 +444,16 @@ struct DictationArchitectureTests {
             fullChunk: "There are still a few open questions about the navigation menu and the color of the main button.",
             tail: "Navigation menu and the color of the main buttons. We plan to resolve those by the end of next week."
         )
-        let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(15))
+        let clock = ManualClock()
+        let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(15),
+                                       idleUnloadDelay: nil, clock: clock)
         session.warmUp()
+        await waitUntil { session.modelStatus == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: TranscriptFormatting(dictionary: [], spokenPrefix: nil)))
+        await clock.waitForSleepers()
         audio.append(value: 0.2, count: ParakeetEngine.sampleRate * 22)
-        for _ in 0..<100 {
-            if !session.previewCandidate.isEmpty { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await clock.tick()
+        #expect(!session.previewCandidate.isEmpty)
         guard case .transcript(let entry) = try await session.finish() else {
             Issue.record("Missing transcript")
             return
@@ -445,21 +469,19 @@ struct DictationArchitectureTests {
     @Test func disablingPreviewsMidCaptureStillFinishesAllRemainingChunks() async throws {
         let audio = StreamingFixtureAudio()
         let transcriber = LengthRecordingTranscriber()
-        let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(15))
+        let clock = ManualClock()
+        let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(15),
+                                       idleUnloadDelay: nil, clock: clock)
         session.warmUp()
+        await waitUntil { session.modelStatus == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: .init(dictionary: [], spokenPrefix: nil)))
+        await clock.waitForSleepers()
         let rate = ParakeetEngine.sampleRate
         audio.append(value: 0.2, count: 16 * rate)
-        for _ in 0..<100 {
-            if !session.previewCandidate.isEmpty { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await clock.tick()
         #expect(session.previewCandidate == "chunk1 chunk2")
         audio.append(value: 0.2, count: rate)
-        for _ in 0..<100 {
-            if session.previewCandidate == "chunk1 chunk3" { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await clock.tick()
         #expect(session.previewCandidate == "chunk1 chunk3")
         session.livePreviewEnabled = false
         audio.append(value: 0.2, count: 26 * rate)
@@ -473,16 +495,80 @@ struct DictationArchitectureTests {
 
     @Test func identicalFinalAudioNeedsNoSecondInference() async throws {
         let transcriber = CountingTranscriber()
-        let session = DictationSession(audio: FixtureAudio(), transcriber: transcriber, previewInterval: .milliseconds(10))
+        let clock = ManualClock()
+        let session = DictationSession(audio: FixtureAudio(), transcriber: transcriber, previewInterval: .milliseconds(10),
+                                       idleUnloadDelay: nil, clock: clock)
         session.warmUp()
+        await waitUntil { session.modelStatus == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: .init(dictionary: [], spokenPrefix: nil)))
-        for _ in 0..<100 {
-            if !session.previewCandidate.isEmpty { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await clock.waitForSleepers()
+        await clock.tick()
         #expect(session.previewCandidate == "hello world")
         _ = try await session.finish()
         #expect(await transcriber.transcriptions == 1)
+    }
+
+    @Test func previewRunsOnlyWhenTheInjectedClockReachesEachDeadline() async throws {
+        let audio = StreamingFixtureAudio()
+        let transcriber = CountingTranscriber()
+        let clock = ManualClock()
+        let interval = Duration.milliseconds(30)
+        let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: interval,
+                                       idleUnloadDelay: nil, clock: clock)
+        session.warmUp()
+        await waitUntil { session.modelStatus == .ready }
+        try #require(try session.start(deviceID: nil, destination: .transcript,
+                                       formatting: .init(dictionary: [], spokenPrefix: nil)))
+        defer { session.cancel() }
+        await clock.waitForSleepers()
+
+        audio.append(value: 0.2, count: 8_000)
+        clock.advance(by: interval - .milliseconds(1))
+        await drainMainActor()
+        #expect(clock.sleeperCount == 1)
+        #expect(await transcriber.transcriptions == 0)
+        await clock.tick(by: .milliseconds(1))
+        #expect(await transcriber.transcriptions == 1)
+
+        audio.append(value: 0.2, count: ParakeetEngine.sampleRate * 4)
+        await clock.tick(by: interval)
+        #expect(await transcriber.transcriptions == 2)
+        await clock.tick(by: interval)
+        #expect(await transcriber.transcriptions == 2)
+
+        audio.append(value: 0.2, count: 8_000)
+        clock.advance(by: interval)
+        await drainMainActor()
+        #expect(clock.sleeperCount == 1)
+        #expect(await transcriber.transcriptions == 2)
+        await clock.tick(by: (interval * 4) / 3 - interval)
+        #expect(await transcriber.transcriptions == 3)
+    }
+
+    @Test func idleUnloadWaitsForTheFullDelayOnTheInjectedClock() async {
+        let transcriber = CountingTranscriber()
+        let clock = ManualClock()
+        let delay = Duration.seconds(1800)
+        let session = DictationSession(audio: FixtureAudio(), transcriber: transcriber,
+                                       idleUnloadDelay: delay, clock: clock)
+        defer {
+            session.idleUnloadDelay = nil
+            session.cancel()
+            #expect(clock.sleeperCount == 0)
+        }
+        session.warmUp()
+        await clock.waitForSleepers()
+
+        clock.advance(by: delay - .seconds(1))
+        await drainMainActor()
+        #expect(clock.sleeperCount == 1)
+        #expect(session.modelStatus == .ready)
+        #expect(await transcriber.unloads == 0)
+
+        clock.advance(by: .seconds(1))
+        await transcriber.waitFor(unloads: 1)
+        #expect(session.modelStatus == .standby)
+        #expect(clock.sleeperCount == 0)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["DICTATE_BENCH_PCM"] != nil))
@@ -498,14 +584,16 @@ struct DictationArchitectureTests {
         for _ in 0..<3 {
             let baseline = try await engine.transcribe(samples: samples)
             let audio = StreamingFixtureAudio()
-            let session = DictationSession(audio: audio, transcriber: engine, previewInterval: .milliseconds(20))
+            let clock = ManualClock()
+            let session = DictationSession(audio: audio, transcriber: engine, previewInterval: .milliseconds(20),
+                                           idleUnloadDelay: nil, clock: clock)
             session.warmUp()
+            await waitUntil { session.modelStatus == .ready }
             #expect(try session.start(deviceID: nil, destination: .transcript, formatting: .init(dictionary: [], spokenPrefix: nil)))
+            defer { session.cancel() }
+            await clock.waitForSleepers()
             audio.append(samples.dropLast(rate / 2))
-            for _ in 0..<3000 {
-                if !session.previewCandidate.isEmpty { break }
-                try await Task.sleep(for: .milliseconds(10))
-            }
+            await clock.tick()
             try #require(!session.previewCandidate.isEmpty)
             audio.append(samples.suffix(rate / 2))
             let start = ContinuousClock.now
@@ -526,19 +614,19 @@ struct DictationArchitectureTests {
             "Please check the mail today at", "Please check the mail today at noon."
         ]
         let audio = StreamingFixtureAudio()
+        let clock = ManualClock()
         let session = DictationSession(audio: audio, transcriber: ScriptedTranscriber(guesses: guesses),
-                                       previewInterval: .milliseconds(10))
+                                       previewInterval: .milliseconds(10), idleUnloadDelay: nil, clock: clock)
         var updates: [String] = []
         session.onTranscriptPreview = { updates.append($0) }
         session.warmUp()
+        await waitUntil { session.modelStatus == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: .init(dictionary: [], spokenPrefix: nil)))
+        await clock.waitForSleepers()
         var shown = ""
         for guess in guesses.dropLast() {
             audio.append(value: 0.2, count: 8_000)
-            for _ in 0..<100 {
-                if session.previewCandidate == guess { break }
-                try await Task.sleep(for: .milliseconds(5))
-            }
+            await clock.tick()
             #expect(session.previewCandidate == guess)
             #expect(session.liveTranscript.hasPrefix(shown))
             shown = session.liveTranscript
@@ -687,29 +775,26 @@ struct DictationArchitectureTests {
             "We could meet at five, today after lunch instead.",
             "We could meet at five, today after lunch instead."
         ]
+        let clock = ManualClock()
         let session = DictationSession(audio: audio, transcriber: ScriptedTranscriber(guesses: guesses),
-                                       previewInterval: .milliseconds(10))
+                                       previewInterval: .milliseconds(10), idleUnloadDelay: nil, clock: clock)
         var updates: [String] = []
         session.onTranscriptPreview = { updates.append($0) }
         session.warmUp()
+        await waitUntil { session.modelStatus == .ready }
         try #require(try session.start(deviceID: nil, destination: .transcript,
                                    formatting: .init(dictionary: [], spokenPrefix: nil)))
         defer { session.cancel() }
+        await clock.waitForSleepers()
         for guess in guesses.dropLast() {
             audio.append(value: 0.2, count: 8_000)
-            for _ in 0..<100 {
-                if session.previewCandidate == guess { break }
-                try await Task.sleep(for: .milliseconds(5))
-            }
+            await clock.tick()
             try #require(session.previewCandidate == guess)
         }
         #expect(updates == ["We should meet at five", "We could meet at five, today after lunch"])
 
         audio.append(value: 0, count: 8_000)
-        for _ in 0..<100 {
-            if session.liveTranscript == guesses.last { break }
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await clock.tick()
         #expect(session.liveTranscript == "We could meet at five, today after lunch instead.")
         #expect(updates.last == "We could meet at five, today after lunch instead.")
 
@@ -870,6 +955,7 @@ private actor CountingTranscriber: DictationTranscriber {
     private(set) var warmUps = 0
     private(set) var unloads = 0
     private(set) var transcriptions = 0
+    private var unloadWakeups: [Wakeup] = []
 
     func warmUp() async throws {
         warmUps += 1
@@ -877,6 +963,16 @@ private actor CountingTranscriber: DictationTranscriber {
 
     func unload() async {
         unloads += 1
+        unloadWakeups.forEach { $0.fire() }
+        unloadWakeups = []
+    }
+
+    func waitFor(unloads count: Int) async {
+        while unloads < count, !Task.isCancelled {
+            let wakeup = Wakeup()
+            unloadWakeups.append(wakeup)
+            await wakeup.wait()
+        }
     }
 
     func transcribe(samples: [Float]) async throws -> TranscriptionResult {
@@ -914,15 +1010,22 @@ private struct ChunkTextTranscriber: DictationTranscriber {
 private actor StalePreviewTranscriber: DictationTranscriber {
     private(set) var previewStarted = false
     private(set) var previewSawCancel = false
+    private let (untilCancelled, untilCancelledContinuation) = AsyncStream<Never>.makeStream()
+    private let previewStart = Wakeup()
 
     func warmUp() async throws {}
     func unload() async {}
 
+    func waitForPreviewStart() async {
+        await previewStart.wait()
+    }
+
     func transcribe(samples: [Float]) async throws -> TranscriptionResult {
         if !previewStarted {
             previewStarted = true
-            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
-            previewSawCancel = true
+            previewStart.fire()
+            for await _ in untilCancelled {}
+            previewSawCancel = Task.isCancelled
             return TranscriptionResult(text: "stale preview", audioDurationSeconds: 0.5, inferenceDurationSeconds: 0.01, tokenCount: 2)
         }
         return TranscriptionResult(text: "final", audioDurationSeconds: 0.5, inferenceDurationSeconds: 0.01, tokenCount: 1)
