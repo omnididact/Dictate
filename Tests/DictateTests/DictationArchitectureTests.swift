@@ -314,8 +314,14 @@ struct DictationArchitectureTests {
         await waitUntil { session.recordingDuration == 4.0 }
         #expect(stops == 0)
         session.setMuted(true)
+        let mutedSample = Wakeup()
+        session.onMeterLevelsConsumed = { duration in
+            if duration == 5.0 { mutedSample.fire() }
+        }
         levels(SpeechMeter.rest, 5.0)
-        await drainMainActor()
+        await mutedSample.wait()
+        session.onMeterLevelsConsumed = nil
+        #expect(session.recordingDuration == 4.0)
         #expect(stops == 0)
         session.setMuted(false)
         levels(SpeechMeter.rest, 5.1)

@@ -297,7 +297,8 @@ extension AppState {
             )
         }
         let enhance = promptRecording
-        let previewText = session.previewCandidate.isEmpty ? session.liveTranscript : session.previewCandidate
+        let previewText = dictionaryVoiceTarget != nil ? ""
+            : session.previewCandidate.isEmpty ? session.liveTranscript : session.previewCandidate
         pasteDestination = nil
         activeTarget = nil
         isTargetLocked = false
@@ -321,13 +322,14 @@ extension AppState {
                 endFinishing()
                 abandonRecordingState()
                 setError(DictationSession.Failure.modelLoadTimedOut.localizedDescription)
-                transcribeHeldRecordingWhenReady()
+                retryHeldRecording()
                 startQueuedRecordingIfNeeded()
                 return
             } catch {
                 endFinishing()
                 abandonRecordingState()
-                setError(error.localizedDescription)
+                saveHeardText(previewText)
+                setError(Self.keptRecordingMessage(error))
                 startQueuedRecordingIfNeeded()
                 return
             }
@@ -396,23 +398,45 @@ extension AppState {
     /// on the clipboard and in History rather than losing it.
     private func keepCancelledTranscription(_ previewText: String) {
         abandonRecordingState()
-        let text = previewText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
+        guard let entry = saveHeardText(previewText) else {
             dictationState = .idle
             return
         }
-        let entry = TranscriptionEntry(text: text, audioDuration: 0, inferenceDuration: 0)
-        appendHistory(entry)
-        copyHandler(text)
         lastDelivery = .copied
         showFeedback(.completed(entry, pasted: false), for: 2.2)
     }
 
-    /// After a warm-up timeout the session keeps the audio; transcribe it once the model is ready
-    /// and leave the text on the clipboard and in History.
-    private func transcribeHeldRecordingWhenReady() {
+    @discardableResult
+    private func saveHeardText(_ previewText: String) -> TranscriptionEntry? {
+        let text = previewText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let entry = TranscriptionEntry(text: text, audioDuration: 0, inferenceDuration: 0)
+        appendHistory(entry)
+        copyHandler(text)
+        return entry
+    }
+
+    private static func keptRecordingMessage(_ error: any Error) -> String {
+        "\(error.localizedDescription) Your recording was kept. Retry it from the menu bar."
+    }
+
+    var canRetryRecording: Bool {
+        session.hasHeldRecording && dictationState != .listening && dictationState != .transcribing && !promptActive
+    }
+
+    /// The session keeps the audio of a recording it couldn't transcribe; transcribe it once the model
+    /// is ready and leave the text on the clipboard and in History.
+    func retryHeldRecording() {
         Task {
-            guard let outcome = try? await session.finishHeldRecording() else { return }
+            let outcome: DictationSession.Outcome?
+            do {
+                outcome = try await session.finishHeldRecording()
+            } catch {
+                guard dictationState != .listening, dictationState != .transcribing, !promptActive else { return }
+                setError(Self.keptRecordingMessage(error))
+                return
+            }
+            guard let outcome else { return }
             switch outcome {
             case .dictionaryAlias(let id, let alias):
                 if let index = dictionary.firstIndex(where: { $0.id == id }) {

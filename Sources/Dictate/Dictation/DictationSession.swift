@@ -79,6 +79,7 @@ final class DictationSession {
     static let defaultIdleUnloadDelay: Duration? = nil
     static let warmUpTimeout: Duration = .seconds(20)
     static let previewFailureLimit = 5
+    static let defaultStreamingStallThreshold: Duration = .seconds(2.5)
     private static let previewMinNewSamples = (ParakeetEngine.sampleRate * 3) / 20
     static let longSilencePeriodIdleTicks = 10
     private static let previewEnergyThresholdSquared: Float = 1e-6
@@ -108,6 +109,8 @@ final class DictationSession {
     private(set) var isMuted = false
     /// Set when live preview has failed several times in a row; cleared by the next success or capture.
     private(set) var previewFailure: String?
+    private(set) var streamingStalled = false
+    @ObservationIgnored private(set) var trace = DictationTrace()
     private(set) var lastFinishAppliedVoiceCorrection = false
     private(set) var lastFinishRefinedSingleWord = false
 
@@ -136,7 +139,7 @@ final class DictationSession {
     var destination: Destination? { capture?.destination }
     /// True from Stop until `finish()` takes the recording: the microphone is closed but the text isn't ready.
     var isCaptureStopped: Bool { stoppedSamples != nil }
-    /// A recording kept because the model took too long to load; see `finishHeldRecording()`.
+    /// A recording kept because it could not be transcribed; see `finishHeldRecording()`.
     var hasHeldRecording: Bool { heldTranscription != nil }
     var silenceTimeout: Double = 0
     var voiceGatePower: Float = 0.00001
@@ -147,6 +150,7 @@ final class DictationSession {
         }
     }
     var onPause: (() -> Void)?
+    @ObservationIgnored var onMeterLevelsConsumed: ((Double) -> Void)?
     var onAudioDeviceLost: (() -> Void)?
     var onPreviewChanged: (() -> Void)?
     private var lastSpeechTime: Double?
@@ -158,6 +162,7 @@ final class DictationSession {
     private let audio: any DictationAudio
     private let transcriber: any DictationTranscriber
     private let previewInterval: Duration
+    private let streamingStallThreshold: Duration
     private let clock: any Clock<Duration>
     private var capture: Capture?
     private struct PreviewCache {
@@ -198,12 +203,14 @@ final class DictationSession {
         audio: any DictationAudio = AudioRecorder(),
         transcriber: any DictationTranscriber = ParakeetEngine(modelsRoot: ModelDownload.modelsRoot),
         previewInterval: Duration = DictationSession.defaultPreviewInterval,
+        streamingStallThreshold: Duration = DictationSession.defaultStreamingStallThreshold,
         idleUnloadDelay: Duration? = DictationSession.defaultIdleUnloadDelay,
         clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.audio = audio
         self.transcriber = transcriber
         self.previewInterval = previewInterval
+        self.streamingStallThreshold = streamingStallThreshold
         self.clock = clock
         self.idleUnloadDelay = idleUnloadDelay
         self.memoryPressure = MemoryPressureMonitor { [weak self] in
@@ -249,6 +256,8 @@ final class DictationSession {
         lastSpeechTime = nil
         isMuted = false
         previewFailure = nil
+        streamingStalled = false
+        trace = DictationTrace()
         consecutivePreviewFailures = 0
         let nextCapture = Capture(destination: destination, formatting: formatting)
         let id = nextCapture.id
@@ -291,7 +300,11 @@ final class DictationSession {
 
     private func applyMeter(from mailbox: MeterMailbox, id: UUID) {
         let update = mailbox.take()
-        guard capture?.id == id, stoppedSamples == nil, !isMuted else { return }
+        guard capture?.id == id, stoppedSamples == nil else { return }
+        defer {
+            if update.levels != nil { onMeterLevelsConsumed?(update.duration) }
+        }
+        guard !isMuted else { return }
         if let spectrum = update.spectrum, audioSpectrum != spectrum { audioSpectrum = spectrum }
         guard let bars = update.levels else { return }
         let duration = update.duration
@@ -341,6 +354,7 @@ final class DictationSession {
         guard capture != nil, stoppedSamples == nil else { return false }
         previewTask?.cancel()
         previewTask = nil
+        streamingStalled = false
         stoppedSamples = audio.stop()
         releaseAudio()
         return true
@@ -363,17 +377,23 @@ final class DictationSession {
         logger.info("Captured \(samples.count, privacy: .public) samples")
         do {
             return try await transcribe(pending, warmUpTimeout: Self.warmUpTimeout)
-        } catch Failure.modelLoadTimedOut {
+        } catch let error where !(error is CancellationError) {
             heldTranscription = pending
-            throw Failure.modelLoadTimedOut
+            throw error
         }
     }
 
-    /// Transcribes the recording kept by a warm-up timeout, waiting for the model as long as it takes.
+    /// Transcribes the recording kept by a failed `finish()`, waiting for the model as long as it takes.
+    /// Another failure keeps the recording for the next try.
     func finishHeldRecording() async throws -> Outcome? {
         guard let held = heldTranscription else { return nil }
         heldTranscription = nil
-        return try await transcribe(held, warmUpTimeout: nil)
+        do {
+            return try await transcribe(held, warmUpTimeout: nil)
+        } catch {
+            if heldTranscription == nil { heldTranscription = held }
+            throw error
+        }
     }
 
     func discardHeldRecording() {
@@ -530,9 +550,46 @@ final class DictationSession {
             var awaitingSettle = false
             var idleTicks = 0
             var next = clock.now.advanced(by: interval)
+            var lastProgressAt = clock.now
+            let captureStart = clock.now
+            var lastCommitAt = clock.now
             while !Task.isCancelled {
                 try? await clock.sleep(until: next, tolerance: nil)
                 guard !Task.isCancelled, let self, livePreviewEnabled else { return }
+                let committedBefore = preview.committed
+                let candidateBefore = preview.candidate
+                var sawSpeech = false
+                let waitingForText = preview.hasUnconfirmedCandidate || hadSpeechSinceLastPreview || awaitingSettle
+                if waitingForText, lastProgressAt.duration(to: clock.now) >= streamingStallThreshold {
+                    setStreamingStalled(true)
+                }
+                defer {
+                    if preview.committed != committedBefore {
+                        let now = clock.now
+                        let elapsed = DictationTrace.milliseconds(captureStart.duration(to: now))
+                        if trace.firstCommitLatencyMs == nil { trace.firstCommitLatencyMs = elapsed }
+                        trace.maxCommitGapMs = max(trace.maxCommitGapMs, DictationTrace.milliseconds(lastCommitAt.duration(to: now)))
+                        trace.commitCount += 1
+                        lastCommitAt = now
+                        lastProgressAt = now
+                        setStreamingStalled(false)
+                    } else if (!preview.hasUnconfirmedCandidate && !sawSpeech)
+                        || (preview.commitMode == .bySentence && preview.candidate != candidateBefore) {
+                        lastProgressAt = clock.now
+                        setStreamingStalled(false)
+                    }
+                }
+                // The loop waits for the engine, so a hung pass has to be noticed from outside it.
+                let timeToStall = streamingStallThreshold - lastProgressAt.duration(to: clock.now)
+                @MainActor func watchingForStall(_ pass: @MainActor () async -> Bool) async -> Bool {
+                    let watchdog = Task { [weak self] in
+                        try? await Task.sleep(for: timeToStall)
+                        guard !Task.isCancelled, let self, self.capture?.id == capture.id, stoppedSamples == nil else { return }
+                        setStreamingStalled(true)
+                    }
+                    defer { watchdog.cancel() }
+                    return await pass()
+                }
                 let tailCount = max(0, previousCount - cache.offset)
                 next = clock.now.advanced(by: Self.adaptivePreviewInterval(base: interval, tailSampleCount: tailCount))
                 guard modelStatus == .ready else { continue }
@@ -560,15 +617,18 @@ final class DictationSession {
 
                 if snapshot == nil || newSampleCount < Self.previewMinNewSamples {
                     if let snapshot, newSampleCount > 0, hadSpeechSinceLastPreview {
+                        sawSpeech = true
                         previousCount = snapshot.count
                         hadSpeechSinceLastPreview = false
                         idleTicks = 0
-                        let succeeded = await runPreviewPass(
-                            snapshot: snapshot,
-                            isTranscript: isTranscript,
-                            formatting: self.capture?.formatting ?? capture.formatting,
-                            settled: true
-                        )
+                        let succeeded = await watchingForStall {
+                            await runPreviewPass(
+                                snapshot: snapshot,
+                                isTranscript: isTranscript,
+                                formatting: self.capture?.formatting ?? capture.formatting,
+                                settled: true
+                            )
+                        }
                         if !succeeded {
                             hadSpeechSinceLastPreview = true
                         } else {
@@ -585,11 +645,13 @@ final class DictationSession {
 
                 let isSettlingPass: Bool
                 if Self.hasVoiceActivity(in: snapshot.samples, trailingCount: newSampleCount) {
+                    sawSpeech = true
                     hadSpeechSinceLastPreview = true
                     awaitingSettle = false
                     idleTicks = 0
                     isSettlingPass = false
                 } else if hadSpeechSinceLastPreview {
+                    sawSpeech = true
                     hadSpeechSinceLastPreview = false
                     idleTicks = 0
                     isSettlingPass = true
@@ -598,12 +660,14 @@ final class DictationSession {
                     continue
                 }
 
-                let succeeded = await runPreviewPass(
-                    snapshot: snapshot,
-                    isTranscript: isTranscript,
-                    formatting: self.capture?.formatting ?? capture.formatting,
-                    settled: isSettlingPass
-                )
+                let succeeded = await watchingForStall {
+                    await runPreviewPass(
+                        snapshot: snapshot,
+                        isTranscript: isTranscript,
+                        formatting: self.capture?.formatting ?? capture.formatting,
+                        settled: isSettlingPass
+                    )
+                }
                 if !succeeded {
                     hadSpeechSinceLastPreview = true
                 } else if isSettlingPass {
@@ -649,6 +713,7 @@ final class DictationSession {
             return true
         } catch {
             if Task.isCancelled { return true }
+            trace.previewFailures += 1
             consecutivePreviewFailures += 1
             if consecutivePreviewFailures >= Self.previewFailureLimit, previewFailure == nil {
                 logger.error("Live preview failed \(self.consecutivePreviewFailures, privacy: .public) times: \(error.localizedDescription, privacy: .public)")
@@ -660,9 +725,18 @@ final class DictationSession {
 
     private func publishUpdate(_ update: PreviewStabilizer.Update, isTranscript: Bool) {
         guard update.confirmed != nil || update.committed != nil else { return }
+        let previousLive = DictationTrace.keys(liveTranscript)
+        let previousCommitted = committedTranscript
         liveTranscript = preview.confirmed
         committedTranscript = preview.committed
         inProgressTranscript = preview.inProgress
+        let nextLive = DictationTrace.keys(liveTranscript)
+        if nextLive.count < previousLive.count || zip(previousLive, nextLive).contains(where: { $0 != $1 }) {
+            trace.previewRewrites += 1
+        }
+        if !update.isVoiceCorrection, !committedTranscript.hasPrefix(previousCommitted) {
+            trace.committedRewrites += 1
+        }
         onPreviewChanged?()
         if isTranscript {
             if let confirmed = update.confirmed { onTranscriptPreview?(confirmed) }
@@ -676,10 +750,17 @@ final class DictationSession {
         }
     }
 
+    private func setStreamingStalled(_ stalled: Bool) {
+        guard streamingStalled != stalled else { return }
+        streamingStalled = stalled
+        if stalled { trace.stalls += 1 }
+    }
+
     private func endPreview() {
         previewTask?.cancel()
         previewTask = nil
         preview = PreviewStabilizer(commitMode: streamingCommitMode)
+        streamingStalled = false
         liveTranscript = ""
         committedTranscript = ""
         inProgressTranscript = ""

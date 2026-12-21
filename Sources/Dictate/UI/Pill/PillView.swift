@@ -411,6 +411,9 @@ struct PillView: View {
         case .typing, .inactive:
             break
         }
+        if appState.isStreamingStalled {
+            return ("Still working — text will appear when ready", DictateTheme.attention, nil)
+        }
         if let target = appState.activeTarget {
             let field = target.fieldLabel.flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
             let lock = appState.isTargetLocked ? " (locked)" : ""

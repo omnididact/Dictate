@@ -93,6 +93,13 @@ struct MenuBarPopoverView: View {
                 }
             }
 
+            if appState.canRetryRecording {
+                MenuBarRowButton(symbol: "arrow.clockwise", title: "Retry last recording") {
+                    onClose()
+                    appState.retryHeldRecording()
+                }
+            }
+
             let isListening = appState.dictationState == .listening
             MenuBarRowButton(
                 symbol: isListening ? "stop.circle" : "mic",
