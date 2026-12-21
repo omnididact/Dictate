@@ -666,7 +666,44 @@ struct AppStateAndRegressionTests {
         #expect(appState.history.count == 2)
     }
 
-    @Test func historyCapsAtFortyAndClearDismissesActiveReview() async throws {
+    @Test func failedTranscriptionSavesHeardTextAndRetryRecoversTheRecording() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let transcriber = FailOnceTranscriber()
+        let session = DictationSession(
+            audio: MockAudio(samples: Array(repeating: Float(0.2), count: 16_000)), transcriber: transcriber, idleUnloadDelay: nil
+        )
+        session.warmUp()
+        try await waitUntil { session.modelStatus == .ready }
+        var copied: [String] = []
+        let appState = AppState(
+            defaults: defaults,
+            session: session,
+            keyboard: DictationKeyboard(hotkeys: MockHotkeys()),
+            isMicrophoneAuthorized: { true },
+            copyHandler: { copied.append($0) },
+            destinationProvider: { _ in nil },
+            deliverHandler: { _, _, _, _, _ in .copied }
+        )
+        appState.soundCues = false
+        appState.haptics = false
+        appState.livePreviewEnabled = false
+
+        appState.toggleRecording()
+        appState.toggleRecording()
+        try await waitUntil { if case .error = appState.dictationState { true } else { false } }
+        #expect(appState.canRetryRecording)
+        #expect(appState.history.isEmpty)
+
+        appState.retryHeldRecording()
+        try await waitUntil { !appState.history.isEmpty }
+        #expect(appState.history.map(\.text) == ["Whole recording."])
+        #expect(copied == ["Whole recording."])
+        #expect(!appState.canRetryRecording)
+    }
+
+    @Test func historyKeepsFiveHundredEntriesAndClearDismissesActiveReview() async throws {
         let (defaults, suite) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -687,14 +724,14 @@ struct AppStateAndRegressionTests {
         appState.soundCues = false
         appState.haptics = false
 
-        appState.history = (0..<40).map { i in
+        appState.history = (0..<500).map { i in
             TranscriptionEntry(text: "Entry \(i)", audioDuration: 1.0, inferenceDuration: 0.05)
         }
         appState.toggleRecording()
         appState.toggleRecording()
         try await waitUntil { appState.history.first?.text == "Newest" }
-        #expect(appState.history.count == 40)
-        #expect(appState.history.last?.text == "Entry 38")
+        #expect(appState.history.count == 500)
+        #expect(appState.history.last?.text == "Entry 498")
 
         appState.previewClipboard(text: "Some draft")
         #expect(appState.promptActive)
@@ -1074,4 +1111,17 @@ final class MockHotkeys: DictationHotkeys {
     var onReturnPressed: (() -> Void)?
     var capturingReturn = false
     func setReturnCaptureEnabled(_ enabled: Bool) { capturingReturn = enabled }
+}
+
+private actor FailOnceTranscriber: DictationTranscriber {
+    private var failed = false
+    func warmUp() async throws {}
+    func unload() async {}
+    func transcribe(samples: [Float]) async throws -> TranscriptionResult {
+        guard failed else {
+            failed = true
+            throw ParakeetError.missingModelOutput("encoder")
+        }
+        return TranscriptionResult(text: "Whole recording.", audioDurationSeconds: 1, inferenceDurationSeconds: 0.01, tokenCount: 2)
+    }
 }

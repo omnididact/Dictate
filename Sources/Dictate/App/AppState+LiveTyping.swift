@@ -7,6 +7,10 @@ struct LiveTyperHealth: Equatable {
 }
 
 extension AppState {
+    var isStreamingStalled: Bool {
+        dictationState == .listening && !promptRecording && session.streamingStalled
+    }
+
     var isBufferingLiveOutput: Bool {
         dictationState == .listening
             && !promptRecording

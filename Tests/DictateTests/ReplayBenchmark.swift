@@ -65,6 +65,10 @@ struct ReplayBenchmark {
             "final_punct_fixes": ok.filter(\.finalFixedCommittedPunctuation).count,
             "committed_false_terminators": ok.map(\.committedFalseTerminators).reduce(0, +),
             "final_false_terminators": ok.map(\.finalFalseTerminators).reduce(0, +),
+            "weirdness_score": ok.map(\.weirdnessScore).reduce(0, +),
+            "stalls": ok.map(\.traceStalls).reduce(0, +),
+            "committed_rewrites": ok.map(\.traceCommittedRewrites).reduce(0, +),
+            "preview_failures": ok.map(\.tracePreviewFailures).reduce(0, +),
         ]
         let lines = (results.map { $0.json(run: run) } + [summary]).map { jsonLine($0.merging(["model": modelName]) { $1 }) }
         lines.forEach { print($0) }
@@ -130,6 +134,15 @@ struct ReplayBenchmark {
             result.committedFalseTerminators = falseTerminators(committed)
             result.finalFalseTerminators = falseTerminators(entry.text)
             result.previewRewrites = rewrites
+            let trace = session.trace
+            result.traceStalls = trace.stalls
+            result.traceCommittedRewrites = trace.committedRewrites
+            result.tracePreviewFailures = trace.previewFailures
+            result.weirdnessScore = trace.weirdnessScore
+                + result.committedFalseTerminators * 5
+                + (result.committedIsPrefixOfFinal ? 0 : 20)
+                + (result.finalFixedCommittedPunctuation ? 1 : 0)
+                + result.finalFalseTerminators * 2
         } catch {
             session.cancel()
             result.error = "\(error)"
@@ -214,6 +227,10 @@ private struct ClipResult {
     var finalFixedCommittedPunctuation = false
     var committedFalseTerminators = 0
     var finalFalseTerminators = 0
+    var traceStalls = 0
+    var traceCommittedRewrites = 0
+    var tracePreviewFailures = 0
+    var weirdnessScore = 0
     var error: String?
 
     func json(run: Int) -> [String: Any] {
@@ -231,6 +248,10 @@ private struct ClipResult {
             "final_fixed_committed_punctuation": finalFixedCommittedPunctuation,
             "committed_false_terminators": committedFalseTerminators,
             "final_false_terminators": finalFalseTerminators,
+            "weirdness_score": weirdnessScore,
+            "stalls": traceStalls,
+            "committed_rewrites": traceCommittedRewrites,
+            "preview_failures": tracePreviewFailures,
             "error": orNull(error),
         ]
     }

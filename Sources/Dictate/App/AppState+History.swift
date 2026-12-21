@@ -1,6 +1,8 @@
 import AppKit
 
 extension AppState {
+    static let historyLimit = 500
+
     nonisolated static var historyFileURL: URL { HistoryStore.defaultFileURL }
 
     func copyLatest() {
@@ -59,8 +61,8 @@ extension AppState {
 
     func appendHistory(_ entry: TranscriptionEntry) {
         history.insert(entry, at: 0)
-        if history.count > 40 {
-            history = Array(history.prefix(40))
+        if history.count > Self.historyLimit {
+            history = Array(history.prefix(Self.historyLimit))
         }
         saveHistory()
     }
