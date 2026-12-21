@@ -33,16 +33,7 @@ final class AppState {
     var isAccessibilityGranted: Bool = TextInjector.isAccessibilityGranted
     var hasAutoPastePermission = TextInjector.canAutoPaste
     var availablePromptProviders: Set<PromptProvider> = []
-    var activeTarget: DictationTarget?
-    var isTargetLocked = false
-    var isTargetInBackground = false
-    var liveBufferNotice = false
-    // `liveTypingStatus` is derived in AppState+LiveTyping from these and the recording state.
-    var liveTyperHealth: LiveTyperHealth?
-    /// A focus change that arrived during a live-typing handoff, handled when it finishes.
-    var pendingFocusEvent: FocusChangeEvent?
-    /// Removes live text when prompt mode turns on mid-recording; awaited before typing resumes.
-    var promptRevertTask: Task<Void, Never>?
+    var recording = ActiveRecording()
     var launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
     /// True while onboarding's "Try it" step is on screen, so the pill treats that dictation as practice.
     var practiceDictationActive = false
@@ -55,7 +46,6 @@ final class AppState {
     var lastDelivery: TextInjector.Delivery?
     var modelDownloadProgress: Double?
     var modelDownloadError: String?
-    var promptRecording = false
     var showOriginalPrompt = false
     var launchAtLoginError: String?
     var learner = VocabularyLearner()
@@ -65,13 +55,9 @@ final class AppState {
     var enhancement: Task<Void, Never>?
     var previousApplication: NSRunningApplication?
     var pasteDestination: TextInjector.Destination?
-    var liveTyper: LiveTyper?
     var undoableInsertion: LiveTyper?
     var undoExpiry: Task<Void, Never>?
     var accessibilityPollTask: Task<Void, Never>?
-    var handoffCommittedPrefix = ""
-    var handoffTask: Task<Void, Never>?
-    var handoffInProgress = false
     var feedbackTask: Task<Void, Never>?
     var pillHovered = false
     var isCalibratingVoice = false
@@ -102,6 +88,10 @@ final class AppState {
     var onClosePopover: (() -> Void)?
     var onPillVisibilityNeedsUpdate: (() -> Void)?
 
+    var activeTarget: DictationTarget? { recording.activeTarget }
+    var isTargetLocked: Bool { recording.isTargetLocked }
+    var isTargetInBackground: Bool { recording.isTargetInBackground }
+    var promptRecording: Bool { recording.promptRecording }
     var modelStatus: ModelStatus {
         if let modelDownloadProgress { return .downloading(modelDownloadProgress) }
         if let modelDownloadError { return .error(modelDownloadError) }

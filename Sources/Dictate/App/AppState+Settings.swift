@@ -76,7 +76,7 @@ extension AppState {
     }
 
     func syncLivePreviewState() {
-        session.livePreviewEnabled = livePreviewEnabled || (promptRecording && showEnhanceStreamInPill)
+        session.livePreviewEnabled = livePreviewEnabled || (recording.promptRecording && showEnhanceStreamInPill)
     }
 
     var activeVoiceGateDB: Double {
