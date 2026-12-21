@@ -59,14 +59,11 @@ extension AppState {
         dictionary.append(rule)
     }
 
-    func deliver(_ entry: TranscriptionEntry, destination: TextInjector.Destination?,
+    func deliver(_ entry: TranscriptionEntry, from recording: ActiveRecording = ActiveRecording(),
+                 destination: TextInjector.Destination?,
                  selection: TextSelectionSnapshot? = nil, submit: Bool = false) async {
-        let typer = liveTyper
-        liveTyper = nil
-        liveTyperHealth = nil
-        pendingFocusEvent = nil
-        let deliveryText = liveSegment(of: entry.text)
-        handoffCommittedPrefix = ""
+        let typer = recording.liveTyper
+        let deliveryText = recording.liveSegment(of: entry.text)
         let shouldReturnToTarget = destination?.returnToTarget ?? false
         if autoPaste, let typer {
             await typer.ensureFocusBeforeFinalUpdate(activateApp: shouldReturnToTarget)
@@ -141,7 +138,7 @@ extension AppState {
         )
         let destination = destinationProvider(previousApplication)
         onClosePopover?()
-        liveTyper = nil
+        recording.liveTyper = nil
         // The pill's Undo would otherwise revert an earlier dictation, not this paste.
         setUndoable(nil)
         Task {

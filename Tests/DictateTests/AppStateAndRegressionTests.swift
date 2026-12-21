@@ -703,6 +703,42 @@ struct AppStateAndRegressionTests {
         #expect(!appState.canRetryRecording)
     }
 
+    @Test func acceptedPromptIsNotTrimmedByTextTypedIntoAnEarlierField() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let session = DictationSession(
+            audio: MockAudio(samples: Array(repeating: Float(0.2), count: 16_000)),
+            transcriber: MockTranscriber(text: "Rough draft of the prompt."), idleUnloadDelay: nil
+        )
+        session.warmUp()
+        try await waitUntil { session.modelStatus == .ready }
+        var delivered: [String] = []
+        let appState = AppState(
+            defaults: defaults,
+            session: session,
+            keyboard: DictationKeyboard(hotkeys: MockHotkeys()),
+            isMicrophoneAuthorized: { true },
+            promptEnhancerOverride: { _, _, _, _, _ in "Write a clear release note for version two." },
+            destinationProvider: { _ in nil },
+            deliverHandler: { text, _, _, _, _ in
+                delivered.append(text)
+                return .pasted
+            }
+        )
+        appState.soundCues = false
+        appState.haptics = false
+
+        appState.startRecording()
+        appState.recording.handoffCommittedPrefix = "Three words typed"
+        appState.enablePromptModeWhileListening()
+        appState.stopAndTranscribe()
+        try await waitUntil { appState.dictationState.isReview }
+        appState.acceptPrompt(copyOnly: false)
+        try await waitUntil { !delivered.isEmpty }
+        #expect(delivered == ["Write a clear release note for version two."])
+    }
+
     @Test func historyKeepsFiveHundredEntriesAndClearDismissesActiveReview() async throws {
         let (defaults, suite) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }

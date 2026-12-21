@@ -19,6 +19,7 @@ Each release lists what changed for people who use Dictate.
 - The cursor no longer ends up one character before the end of your dictation (usually in front of the final period) in apps where Dictate types through Accessibility, such as Notes, Mail and TextEdit.
 - A transcription that fails no longer loses what you said. Dictate copies the text it had so far and keeps the recording, and “Retry last recording” in the menu bar transcribes it again.
 - History keeps your last 500 dictations instead of silently dropping everything after 40, and says so in Settings.
+- An enhanced prompt no longer loses its first words when you moved between text fields before switching to prompt mode.
 
 ## 1.1.0
 
