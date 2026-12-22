@@ -47,15 +47,21 @@ final class AppState {
     var lastDelivery: TextInjector.Delivery?
     var modelDownloadProgress: Double?
     var modelDownloadError: String?
-    var showOriginalPrompt = false
     var launchAtLoginError: String?
     var learner = VocabularyLearner()
     var learning: (typer: LiveTyper, anchor: LiveTyper.EditAnchor)?
-    var selection: TextSelectionSnapshot?
-    var spokenEdit: String?
+    /// The open Enhanced prompt review. Setting it is the only thing that switches the keyboard's prompt keys.
+    var review: PromptReview? {
+        didSet {
+            guard review != nil || oldValue != nil else { return }
+            if review == nil { closingReview = oldValue }
+            keyboard.setPromptActive(review != nil, review: review?.isEnhancing == false ? review : nil)
+        }
+    }
+    /// The review that just ended. The pill still draws it while it moves to the next state.
+    private(set) var closingReview: PromptReview?
     var enhancement: Task<Void, Never>?
     var previousApplication: NSRunningApplication?
-    var pasteDestination: TextInjector.Destination?
     var undoableInsertion: LiveTyper?
     var undoExpiry: Task<Void, Never>?
     var accessibilityPollTask: Task<Void, Never>?
@@ -433,12 +439,12 @@ final class AppState {
             self?.onMenuBarNeedsUpdate?()
         }
         keyboard.onReviewKey = { [weak self] action in
-            guard let self, case .promptReview(let review) = dictationState else { return }
+            guard let self, let review = shownReview else { return }
             switch action {
             case .confirm:
                 if review.failure == nil { confirmPrompt() }
             case .toggleOriginal:
-                if review.entry.enhanced != nil { showOriginalPrompt.toggle() }
+                if review.entry.enhanced != nil { self.review?.showOriginal.toggle() }
             case .copy:
                 if !review.isDraft { acceptPrompt(copyOnly: true) }
             case .retry:

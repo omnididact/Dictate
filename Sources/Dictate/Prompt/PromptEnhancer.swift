@@ -252,27 +252,6 @@ extension PromptRevision {
     }
 }
 
-struct PromptReview: Equatable, Sendable {
-    let entry: TranscriptionEntry
-    let failure: String?
-
-    var isDraft: Bool { entry.enhanced == nil && failure == nil }
-
-    static func clipboardDraft(_ text: String?) throws -> PromptReview {
-        guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw PromptError.noClipboardText
-        }
-        guard text.count <= PromptEnhancer.maxCharacters else { throw PromptError.tooLong }
-        let entry = TranscriptionEntry(text: text, audioDuration: 0, inferenceDuration: 0)
-        return PromptReview(entry: entry, failure: nil)
-    }
-
-    func text(original: Bool) -> String {
-        if !original, let revision = entry.enhanced { return revision.text }
-        return entry.text
-    }
-}
-
 enum PromptError: LocalizedError, Equatable {
     case missing(PromptProvider), failed(PromptProvider), providerMessage(PromptProvider, String), timeout, tooLong, empty, noClipboardText
 

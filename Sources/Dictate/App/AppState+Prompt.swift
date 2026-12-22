@@ -23,8 +23,16 @@ extension AppState {
         }
     }
 
+    /// The review whose text is on screen, so it can be acted on.
+    var shownReview: PromptReview? {
+        dictationState == .promptReview ? review : nil
+    }
+
+    /// The open review is on a selection, so a recording now is a spoken edit of it.
+    var isEditingSelection: Bool { review?.selection != nil }
+
     var canSwitchToPrompt: Bool {
-        selection == nil && dictionaryVoiceTarget == nil
+        !isEditingSelection && dictionaryVoiceTarget == nil
     }
 
     func enablePromptModeWhileListening() {
@@ -54,13 +62,13 @@ extension AppState {
     func promptShortcut() {
         switch dictationState {
         case .listening:
-            guard selection != nil || canSwitchToPrompt else { return }
+            guard isEditingSelection || canSwitchToPrompt else { return }
             enablePromptModeWhileListening()
             stopAndTranscribe()
         case .enhancing, .transcribing:
             break
-        case .promptReview(let review):
-            if review.failure == nil { confirmPrompt() }
+        case .promptReview:
+            if review?.failure == nil { confirmPrompt() }
         default:
             if !openSelectionIfAvailable() { startRecording(prompt: true) }
         }
@@ -79,9 +87,8 @@ extension AppState {
             setError(PromptError.tooLong.localizedDescription)
             return true
         }
-        preparePrompt()
-        selection = selected
-        showDraft(selected.entry)
+        let destination = preparePrompt()
+        show(PromptReview(origin: .selection(selected), destination: destination, entry: selected.entry))
         return true
     }
 
@@ -106,14 +113,6 @@ extension AppState {
         return (names as? [String])?.contains("AXEditableAncestor") == true
     }
 
-    func showDraft(_ entry: TranscriptionEntry) {
-        let review = PromptReview(entry: entry, failure: nil)
-        keyboard.setPromptActive(true, review: review)
-        showOriginalPrompt = false
-        dictationState = .promptReview(review)
-        prepareEnhancer()
-    }
-
     var canOpenPrompt: Bool {
         dictationState != .listening && dictationState != .transcribing && !promptActive
     }
@@ -125,8 +124,9 @@ extension AppState {
     func previewClipboard(text: String?) {
         guard canOpenPrompt else { return }
         do {
-            let draft = try PromptReview.clipboardDraft(text)
-            presentPrompt(draft)
+            var draft = try PromptReview.clipboardDraft(text)
+            draft.destination = preparePrompt()
+            show(draft)
         } catch {
             setError(error.localizedDescription)
         }
@@ -134,48 +134,46 @@ extension AppState {
 
     func openPrompt(_ entry: TranscriptionEntry) {
         guard canOpenPrompt else { return }
+        let review = PromptReview(origin: .prompt, destination: preparePrompt(), entry: entry)
         if entry.enhanced == nil {
-            preparePrompt()
-            enhancePrompt(entry)
+            enhance(review)
         } else {
-            presentPrompt(PromptReview(entry: entry, failure: nil))
+            show(review)
         }
     }
 
-    private func presentPrompt(_ review: PromptReview) {
-        preparePrompt()
-        keyboard.setPromptActive(true, review: review)
-        showOriginalPrompt = false
-        dictationState = .promptReview(review)
-        if review.isDraft { prepareEnhancer() }
+    func show(_ next: PromptReview) {
+        review = next
+        dictationState = .promptReview
+        if next.isDraft { prepareEnhancer() }
     }
 
-    private func preparePrompt() {
-        selection = nil
-        spokenEdit = nil
+    /// Clears the way for a new review and returns where its accepted text should go.
+    private func preparePrompt() -> TextInjector.Destination? {
         feedbackTask?.cancel()
-        pasteDestination = destinationProvider(previousApplication)
         lastDelivery = nil
         onClosePopover?()
+        return destinationProvider(previousApplication)
     }
 
     func confirmPrompt() {
-        guard case .promptReview(let review) = dictationState else { return }
+        guard let review = shownReview else { return }
         if review.isDraft {
-            enhancePrompt(review.entry)
+            enhance(review)
         } else {
-            acceptPrompt(copyOnly: !autoPaste)
+            acceptPrompt(copyOnly: false)
         }
     }
 
     func retryPrompt() {
-        guard case .promptReview(let review) = dictationState else { return }
-        enhancePrompt(review.entry)
+        guard let review = shownReview else { return }
+        enhance(review)
     }
 
     private var enhancer: PromptEnhancer {
-        let context: EnhancementContext = spokenEdit != nil || (selection != nil && promptRecording)
-            ? .voiceEdit : .resolve(bundle: (output.destination ?? pasteDestination)?.application.bundleIdentifier,
+        let spoken = review?.selection != nil && (review?.spokenEdit != nil || promptRecording)
+        let context: EnhancementContext = spoken
+            ? .voiceEdit : .resolve(bundle: (output.destination ?? review?.destination)?.application.bundleIdentifier,
                                     enabled: contextualEnhance)
         return PromptEnhancer(provider: promptProvider, style: promptStyle, context: context,
                               model: promptModels[promptProvider.rawValue], effort: promptEfforts[promptProvider.rawValue])
@@ -193,15 +191,20 @@ extension AppState {
         Task { await PromptWorker.shared.discard() }
     }
 
-    func enhancePrompt(_ entry: TranscriptionEntry) {
+    /// Replaces the open review with `next` and rewrites its entry.
+    func enhance(_ next: PromptReview) {
         enhancement?.cancel()
+        var pending = next
+        pending.isEnhancing = true
+        pending.showOriginal = false
+        pending.failure = nil
+        review = pending
+        let entry = pending.entry
         let service = enhancer
-        let instruction = spokenEdit
+        let instruction = pending.spokenEdit
         let override = promptEnhancerOverride
         let models = promptModels, efforts = promptEfforts
         let canFallback = fallbackPromptProvider && (override != nil || availablePromptProviders.contains(service.provider.alternate))
-        keyboard.setPromptActive(true, review: nil)
-        showOriginalPrompt = false
         dictationState = .enhancing(service.provider.name)
         enhancement = Task { [weak self] in
             func run(_ provider: PromptProvider) async throws -> String {
@@ -233,52 +236,58 @@ extension AppState {
                     history[index] = updated
                     saveHistory()
                 }
-                let review = PromptReview(entry: updated, failure: nil)
-                keyboard.setPromptActive(true, review: review)
-                dictationState = .promptReview(review)
+                var done = pending
+                done.entry = updated
+                done.isEnhancing = false
+                review = done
+                dictationState = .promptReview
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 let message = (error as? PromptError)?.localizedDescription ?? "Could not start the prompt editor."
-                let review = PromptReview(entry: entry, failure: message)
-                keyboard.setPromptActive(true, review: review)
-                dictationState = .promptReview(review)
+                var failed = pending
+                failed.failure = message
+                failed.isEnhancing = false
+                review = failed
+                dictationState = .promptReview
             }
         }
     }
 
     func dismissPrompt() {
         guard promptActive else { return }
-        enhancement?.cancel()
-        enhancement = nil
-        selection = nil
-        spokenEdit = nil
-        keyboard.setPromptActive(false)
-        pasteDestination = nil
-        dictationState = .idle
-        discardWarmEnhancer()
+        finishReview(.dismissed)
     }
 
     func acceptPrompt(copyOnly: Bool) {
-        guard case .promptReview(let review) = dictationState, !review.isDraft else { return }
-        let source = review.entry
-        let accepted = TranscriptionEntry(text: review.text(original: showOriginalPrompt),
-                                          audioDuration: source.audioDuration, inferenceDuration: source.inferenceDuration)
-        let destination = pasteDestination
-        let selected = selection
-        selection = nil
-        spokenEdit = nil
-        pasteDestination = nil
-        keyboard.setPromptActive(false)
+        guard let outcome = shownReview?.accept(copyOnly: copyOnly || !autoPaste) else { return }
+        finishReview(outcome)
+    }
+
+    /// The one way a review ends with an outcome.
+    private func finishReview(_ outcome: PromptReview.Outcome) {
+        review = nil
         discardWarmEnhancer()
-        if copyOnly || !autoPaste {
-            copyEntry(accepted)
+        switch outcome {
+        case .dismissed:
+            enhancement?.cancel()
+            enhancement = nil
+            dictationState = .idle
+        case .copy(let entry):
+            copyEntry(entry)
             lastDelivery = .copied
-            showFeedback(.completed(accepted, pasted: false), for: 0.48)
-        } else {
-            setUndoable(nil)
-            dictationState = .transcribing
-            let paste = makeOutput(destination: destination)
-            Task { await deliver(accepted, through: paste, selection: selected) }
+            showFeedback(.completed(entry, pasted: false), for: 0.48)
+        case .replace(let entry, let selection, let destination):
+            paste(entry, to: destination, replacing: selection)
+        case .insert(let entry, let destination):
+            paste(entry, to: destination, replacing: nil)
         }
+    }
+
+    private func paste(_ entry: TranscriptionEntry, to destination: TextInjector.Destination?,
+                       replacing selection: TextSelectionSnapshot?) {
+        setUndoable(nil)
+        dictationState = .transcribing
+        let output = makeOutput(destination: destination)
+        Task { await deliver(entry, through: output, selection: selection) }
     }
 }

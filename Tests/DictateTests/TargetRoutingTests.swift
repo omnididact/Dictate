@@ -637,12 +637,9 @@ struct TargetRoutingTests {
         #expect(appState.promptRecording)
         appState.stopAndTranscribe()
         try await waitUntil {
-            if case .promptReview(let review) = appState.dictationState {
-                return review.entry.enhanced?.text == "Enhanced: Make this sound clearer."
-            }
-            return false
+            return appState.shownReview?.entry.enhanced?.text == "Enhanced: Make this sound clearer."
         }
-        if case .promptReview(let review) = appState.dictationState {
+        if let review = appState.shownReview {
             #expect(review.entry.enhanced?.text == "Enhanced: Make this sound clearer.")
         } else {
             Issue.record("Expected promptReview after toggling Enhance while muted")
