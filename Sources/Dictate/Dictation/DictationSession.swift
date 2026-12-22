@@ -141,7 +141,6 @@ final class DictationSession {
     var onPause: (() -> Void)?
     @ObservationIgnored var onMeterLevelsConsumed: ((Double) -> Void)?
     var onAudioDeviceLost: (() -> Void)?
-    var onPreviewChanged: (() -> Void)?
     private var lastSpeechTime: Double?
     var onCaptureEnded: (() -> Void)?
     var onTranscriptPreview: ((String) -> Void)?
@@ -633,7 +632,6 @@ final class DictationSession {
         if !update.isVoiceCorrection, !committedTranscript.hasPrefix(previousCommitted) {
             trace.committedRewrites += 1
         }
-        onPreviewChanged?()
         if isTranscript {
             if let confirmed = update.confirmed { onTranscriptPreview?(confirmed) }
             if let committed = update.committed {
