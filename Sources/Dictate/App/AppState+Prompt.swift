@@ -70,8 +70,7 @@ extension AppState {
     func openSelectionIfAvailable(required: Bool = false) -> Bool {
         guard let target = destinationProvider(previousApplication),
               !InputFieldResolver.isDirectKeyboardApp(bundleIdentifier: target.application.bundleIdentifier),
-              let selected = TextSelectionSnapshot.capture(in: target.application),
-              Self.isEditableSelection(selected.element) else {
+              let selected = selectionProvider(target.application) else {
             if required { setError("Select text first, or use the clipboard.") }
             return false
         }
@@ -88,7 +87,13 @@ extension AppState {
 
     /// A selection only takes over the prompt shortcut when it sits in a text field the user can edit,
     /// not in a terminal, a read-only view or a web page body.
-    static func isEditableSelection(_ element: AXUIElement) -> Bool {
+    static func editableSelection(in application: NSRunningApplication) -> TextSelectionSnapshot? {
+        guard let selected = TextSelectionSnapshot.capture(in: application),
+              isEditableSelection(selected.element) else { return nil }
+        return selected
+    }
+
+    private static func isEditableSelection(_ element: AXUIElement) -> Bool {
         var settable: DarwinBoolean = false
         guard AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success,
               settable.boolValue else { return false }
