@@ -26,13 +26,13 @@ final class OnboardingModel {
         checks.microphone = AudioRecorder.microphoneAuthorization
         checks.accessibility = TextInjector.canAutoPaste
         checks.copyOnly = appState.outputMode == .copyOnly
-        checks.modelReady = appState.modelDownloadProgress == nil && !appState.isModelMissing
+        checks.modelReady = appState.model.downloadProgress == nil && !appState.model.isMissing
         if checks != flow.checks { flow.update(checks) }
     }
 
     func start() {
         appState.previousApplication = nil
-        if appState.isModelMissing { appState.loadAndWarmModel() }
+        if appState.model.isMissing { appState.model.load() }
         refresh()
         flow.select(flow.checks.frontier)
         poll?.cancel()
@@ -78,7 +78,7 @@ final class OnboardingModel {
 
     func retryDownload() {
         downloadAnchor = nil
-        appState.loadAndWarmModel()
+        appState.model.load()
     }
 
     func dictationChanged(_ state: DictationState) {

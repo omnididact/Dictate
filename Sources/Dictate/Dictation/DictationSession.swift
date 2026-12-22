@@ -57,14 +57,14 @@ final class DictationSession {
         let id = UUID()
         let destination: Destination
         var formatting: TranscriptFormatting
+        let use: SpeechModel.Use
     }
 
     /// Everything needed to transcribe a recording after the microphone has closed.
     private struct PendingTranscription {
         let capture: Capture
         let samples: [Float]
-        let stabilizer: PreviewStabilizer
-        let cache: PreviewCache
+        let draft: PreviewDraft
     }
 
     enum Failure: String, LocalizedError {
@@ -78,11 +78,7 @@ final class DictationSession {
     /// nil keeps the model loaded, so pressing the dictation key never waits for a reload.
     static let defaultIdleUnloadDelay: Duration? = nil
     static let warmUpTimeout: Duration = .seconds(20)
-    static let previewFailureLimit = 5
-    private static let previewMinNewSamples = (ParakeetEngine.sampleRate * 3) / 20
-    static let longSilencePeriodIdleTicks = 10
-    private static let previewEnergyThresholdSquared: Float = 1e-6
-
+    static let defaultStreamingStallThreshold: Duration = .seconds(2.5)
     static func adaptivePreviewInterval(base: Duration, tailSampleCount: Int) -> Duration {
         let tailSeconds = Double(tailSampleCount) / Double(ParakeetEngine.sampleRate)
         if tailSeconds >= 9.0 {
@@ -94,20 +90,22 @@ final class DictationSession {
         return base
     }
 
-    var modelPath: String { (transcriber as? ParakeetEngine)?.modelDirectory.path ?? "" }
-    private(set) var modelStatus: ModelStatus = .loading
+    let model: SpeechModel
     private(set) var waveformLevels = Array(repeating: Float.zero, count: AudioRecorder.waveformBarCount)
     private(set) var audioSpectrum: AudioSpectrum = .rest
     private(set) var recordingDuration: Double = 0
     private(set) var recordingSeconds: Int = 0
-    @ObservationIgnored private var preview = PreviewStabilizer()
+    /// The preview of the current recording, or of the last one until the next starts.
+    private var preview: LivePreview
     var previewCandidate: String { preview.candidate }
-    private(set) var liveTranscript = ""
-    private(set) var committedTranscript = ""
-    private(set) var inProgressTranscript = ""
+    var liveTranscript: String { preview.liveTranscript }
+    var committedTranscript: String { preview.committedTranscript }
+    var inProgressTranscript: String { preview.inProgressTranscript }
     private(set) var isMuted = false
-    /// Set when live preview has failed several times in a row; cleared by the next success or capture.
-    private(set) var previewFailure: String?
+    var previewFailure: String? { preview.failure }
+    var streamingStalled: Bool { preview.stalled }
+    var trace: DictationTrace { preview.trace }
+    var previewTask: Task<Void, Never>? { preview.task }
     private(set) var lastFinishAppliedVoiceCorrection = false
     private(set) var lastFinishRefinedSingleWord = false
 
@@ -117,18 +115,7 @@ final class DictationSession {
             if livePreviewEnabled {
                 if let capture, stoppedSamples == nil { startPreview(for: capture) }
             } else {
-                endPreview()
-            }
-        }
-    }
-
-    var idleUnloadDelay: Duration? {
-        didSet {
-            guard idleUnloadDelay != oldValue else { return }
-            if idleUnloadDelay == nil {
-                cancelIdleUnload()
-            } else {
-                scheduleIdleUnloadIfNeeded()
+                preview.reset()
             }
         }
     }
@@ -136,7 +123,7 @@ final class DictationSession {
     var destination: Destination? { capture?.destination }
     /// True from Stop until `finish()` takes the recording: the microphone is closed but the text isn't ready.
     var isCaptureStopped: Bool { stoppedSamples != nil }
-    /// A recording kept because the model took too long to load; see `finishHeldRecording()`.
+    /// A recording kept because it could not be transcribed; see `finishHeldRecording()`.
     var hasHeldRecording: Bool { heldTranscription != nil }
     var silenceTimeout: Double = 0
     var voiceGatePower: Float = 0.00001
@@ -147,8 +134,8 @@ final class DictationSession {
         }
     }
     var onPause: (() -> Void)?
+    @ObservationIgnored var onMeterLevelsConsumed: ((Double) -> Void)?
     var onAudioDeviceLost: (() -> Void)?
-    var onPreviewChanged: (() -> Void)?
     private var lastSpeechTime: Double?
     var onCaptureEnded: (() -> Void)?
     var onTranscriptPreview: ((String) -> Void)?
@@ -156,91 +143,43 @@ final class DictationSession {
     var onCommittedVoiceCorrection: ((String) -> Void)?
 
     private let audio: any DictationAudio
-    private let transcriber: any DictationTranscriber
     private let previewInterval: Duration
+    private let streamingStallThreshold: Duration
     private let clock: any Clock<Duration>
     private var capture: Capture?
-    private struct PreviewCache {
-        var offset = 0
-        var words: [String] = []
-        var inferenceSeconds = 0.0
-        var tail: (count: Int, result: TranscriptionResult)?
-
-        mutating func commit(_ chunk: TranscriptionResult) {
-            words = Self.merge(words, chunk.text)
-            offset += ParakeetEngine.chunkStepSamples
-            inferenceSeconds += chunk.inferenceDurationSeconds
-            tail = nil
-        }
-
-        func text(endingWith result: TranscriptionResult) -> String {
-            offset == 0 ? result.text : Self.merge(words, result.text).joined(separator: " ")
-        }
-
-        private static func merge(_ words: [String], _ text: String) -> [String] {
-            ParakeetEngine.mergeOverlappingWords(existing: words, incoming: text.split(separator: " ").map(String.init))
-        }
-    }
-
-    private var cache = PreviewCache()
     private var isFinishing = false
     @ObservationIgnored private var stoppedSamples: [Float]?
     private var heldTranscription: PendingTranscription?
-    @ObservationIgnored private var consecutivePreviewFailures = 0
-    private var warmUpTask: Task<Void, Never>?
-    @ObservationIgnored private var isUnloading = false
-    private(set) var previewTask: Task<Void, Never>?
-    private var idleUnloadTask: Task<Void, Never>?
-    @ObservationIgnored private var memoryPressure: MemoryPressureMonitor?
     private let logger = Logger(subsystem: "io.github.omnididact.Dictate", category: "Dictation")
 
     init(
         audio: any DictationAudio = AudioRecorder(),
         transcriber: any DictationTranscriber = ParakeetEngine(modelsRoot: ModelDownload.modelsRoot),
         previewInterval: Duration = DictationSession.defaultPreviewInterval,
+        streamingStallThreshold: Duration = DictationSession.defaultStreamingStallThreshold,
         idleUnloadDelay: Duration? = DictationSession.defaultIdleUnloadDelay,
         clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.audio = audio
-        self.transcriber = transcriber
+        self.model = SpeechModel(
+            transcriber: transcriber,
+            directory: (transcriber as? ParakeetEngine)?.modelDirectory,
+            idleUnloadDelay: idleUnloadDelay,
+            clock: clock
+        )
         self.previewInterval = previewInterval
+        self.streamingStallThreshold = streamingStallThreshold
         self.clock = clock
-        self.idleUnloadDelay = idleUnloadDelay
-        self.memoryPressure = MemoryPressureMonitor { [weak self] in
-            self?.handleMemoryPressure()
-        }
-    }
-
-    func warmUp() {
-        cancelIdleUnload()
-        guard warmUpTask == nil else { return }
-        modelStatus = .loading
-        warmUpTask = Task {
-            while isUnloading { try? await Task.sleep(for: .milliseconds(5)) }
-            do {
-                try await transcriber.warmUp()
-                warmUpTask = nil
-                modelStatus = .ready
-                scheduleIdleUnloadIfNeeded()
-            } catch {
-                warmUpTask = nil
-                modelStatus = .error(error.localizedDescription)
-            }
-        }
-    }
-
-    /// Starts loading an unloaded model early, e.g. when the dictation key goes down.
-    func prewarm() {
-        guard capture == nil, modelStatus == .standby else { return }
-        warmUp()
+        // Replaced by each recording's own preview; this one only answers reads before the first.
+        self.preview = LivePreview(interval: previewInterval, stallThreshold: streamingStallThreshold,
+                                   clock: clock, commitMode: .bySentence, publish: { _ in })
+        model.spareUnderPressure = { [weak self] in self?.hasHeldRecording == true }
     }
 
     func start(deviceID: AudioInputDevice.ID?, destination: Destination, formatting: TranscriptFormatting) throws -> Bool {
         guard capture == nil, !isFinishing else { return false }
-        cancelIdleUnload()
-        if modelStatus != .ready, warmUpTask == nil {
-            warmUp()
-        }
+        let use = model.use()
+        if !model.isReady { model.warmUp() }
 
         waveformLevels = Array(repeating: 0, count: AudioRecorder.waveformBarCount)
         audioSpectrum = .rest
@@ -248,10 +187,15 @@ final class DictationSession {
         recordingSeconds = 0
         lastSpeechTime = nil
         isMuted = false
-        previewFailure = nil
-        consecutivePreviewFailures = 0
-        let nextCapture = Capture(destination: destination, formatting: formatting)
+        let nextCapture = Capture(destination: destination, formatting: formatting, use: use)
         let id = nextCapture.id
+        preview = LivePreview(
+            interval: previewInterval, stallThreshold: streamingStallThreshold,
+            clock: clock, commitMode: streamingCommitMode
+        ) { [weak self] update in
+            guard destination == .transcript else { return }
+            self?.publish(update)
+        }
         let mailbox = MeterMailbox()
         audio.onLevelsUpdate = { [weak self] bars, duration in
             guard mailbox.post(levels: bars, duration: duration, voiced: bars != SpeechMeter.rest) else { return }
@@ -272,7 +216,7 @@ final class DictationSession {
             audio.onLevelsUpdate = nil
             audio.onSpectrumUpdate = nil
             audio.onConfigurationLost = nil
-            scheduleIdleUnloadIfNeeded()
+            use.release()
             throw error
         }
 
@@ -291,7 +235,11 @@ final class DictationSession {
 
     private func applyMeter(from mailbox: MeterMailbox, id: UUID) {
         let update = mailbox.take()
-        guard capture?.id == id, stoppedSamples == nil, !isMuted else { return }
+        guard capture?.id == id, stoppedSamples == nil else { return }
+        defer {
+            if update.levels != nil { onMeterLevelsConsumed?(update.duration) }
+        }
+        guard !isMuted else { return }
         if let spectrum = update.spectrum, audioSpectrum != spectrum { audioSpectrum = spectrum }
         guard let bars = update.levels else { return }
         let duration = update.duration
@@ -320,18 +268,18 @@ final class DictationSession {
 
     func cancel() {
         guard capture != nil else { return }
-        endPreview()
+        preview.reset()
         if stoppedSamples == nil {
             audio.cancel()
             releaseAudio()
         }
         stoppedSamples = nil
+        capture?.use.release()
         endCapture()
         waveformLevels = Array(repeating: 0, count: AudioRecorder.waveformBarCount)
         audioSpectrum = .rest
         recordingDuration = 0
         recordingSeconds = 0
-        scheduleIdleUnloadIfNeeded()
     }
 
     /// Closes the microphone at once. The preview text and cache stay until `finish()` reuses them,
@@ -339,8 +287,7 @@ final class DictationSession {
     @discardableResult
     func stopCapture() -> Bool {
         guard capture != nil, stoppedSamples == nil else { return false }
-        previewTask?.cancel()
-        previewTask = nil
+        preview.pause()
         stoppedSamples = audio.stop()
         releaseAudio()
         return true
@@ -351,73 +298,50 @@ final class DictationSession {
         stopCapture()
         let samples = stoppedSamples ?? []
         stoppedSamples = nil
-        cancelIdleUnload()
         isFinishing = true
         defer {
             isFinishing = false
-            scheduleIdleUnloadIfNeeded()
+            capture.use.release()
         }
-        let pending = PendingTranscription(capture: capture, samples: samples, stabilizer: preview, cache: cache)
-        endPreview()
+        let pending = PendingTranscription(capture: capture, samples: samples, draft: preview.draft)
+        preview.reset()
         endCapture()
         logger.info("Captured \(samples.count, privacy: .public) samples")
         do {
-            return try await transcribe(pending, warmUpTimeout: Self.warmUpTimeout)
-        } catch Failure.modelLoadTimedOut {
+            return try await transcribe(pending, with: capture.use, warmUpTimeout: Self.warmUpTimeout)
+        } catch let error where !(error is CancellationError) {
             heldTranscription = pending
-            throw Failure.modelLoadTimedOut
+            throw error
         }
     }
 
-    /// Transcribes the recording kept by a warm-up timeout, waiting for the model as long as it takes.
+    /// Transcribes the recording kept by a failed `finish()`, waiting for the model as long as it takes.
+    /// Another failure keeps the recording for the next try.
     func finishHeldRecording() async throws -> Outcome? {
         guard let held = heldTranscription else { return nil }
         heldTranscription = nil
-        return try await transcribe(held, warmUpTimeout: nil)
+        let use = model.use()
+        defer { use.release() }
+        do {
+            return try await transcribe(held, with: use, warmUpTimeout: nil)
+        } catch {
+            if heldTranscription == nil { heldTranscription = held }
+            throw error
+        }
     }
 
     func discardHeldRecording() {
         heldTranscription = nil
     }
 
-    private func waitForModel(timeout: Duration?) async throws {
-        let deadline = timeout.map { ContinuousClock.now + $0 }
-        while warmUpTask != nil {
-            try Task.checkCancellation()
-            if let deadline, ContinuousClock.now >= deadline { throw Failure.modelLoadTimedOut }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        try Task.checkCancellation()
-    }
-
-    private func transcribe(_ pending: PendingTranscription, warmUpTimeout: Duration?) async throws -> Outcome? {
+    private func transcribe(_ pending: PendingTranscription, with use: SpeechModel.Use, warmUpTimeout: Duration?) async throws -> Outcome? {
         let samples = pending.samples
         let capture = pending.capture
-        let stabilizer = pending.stabilizer
-        var completed = pending.cache
         guard samples.count >= 2_400,
-              Self.hasVoiceActivity(in: samples, trailingCount: samples.count) else { return nil }
-        if modelStatus == .standby {
-            warmUp()
-        }
-        try await waitForModel(timeout: warmUpTimeout)
-        guard modelStatus == .ready else { throw Failure.modelUnavailable }
+              LivePreview.hasVoiceActivity(in: samples, trailingCount: samples.count) else { return nil }
+        try await use.waitUntilReady(timeout: warmUpTimeout)
 
-        let result: TranscriptionResult
-        if let tail = completed.tail, tail.count == samples.count {
-            result = tail.result
-        } else if completed.offset == 0 {
-            result = try await transcriber.transcribe(samples: samples)
-        } else {
-            while samples.count - completed.offset > ParakeetEngine.maxChunkSamples {
-                let range = completed.offset..<(completed.offset + ParakeetEngine.maxChunkSamples)
-                completed.commit(try await transcriber.transcribe(samples: Array(samples[range])))
-                try Task.checkCancellation()
-            }
-            result = try await transcriber.transcribe(samples: Array(samples[completed.offset...]))
-        }
-        try Task.checkCancellation()
-        var text = completed.text(endingWith: result).trimmingCharacters(in: .whitespacesAndNewlines)
+        var (text, inferenceDuration) = try await pending.draft.transcribe(samples, with: use)
         guard !text.isEmpty else { return nil }
 
         switch capture.destination {
@@ -429,20 +353,13 @@ final class DictationSession {
         case .transcript:
             let formattedResult = capture.formatting.applyWithMetadata(to: text)
             lastFinishAppliedVoiceCorrection = formattedResult.appliedVoiceCorrection
-            let formatted: String
-            if formattedResult.appliedVoiceCorrection {
-                lastFinishRefinedSingleWord = false
-                formatted = formattedResult.text
-            } else {
-                let reconciled = stabilizer.reconcileFinalWithMetadata(formattedResult.text)
-                lastFinishRefinedSingleWord = reconciled.replacedSingleWordOnset
-                formatted = reconciled.text
-            }
+            let (formatted, replacedSingleWordOnset) = pending.draft.merge(formattedResult)
+            lastFinishRefinedSingleWord = replacedSingleWordOnset
             guard !formatted.isEmpty else { return nil }
             return .transcript(TranscriptionEntry(
                 text: formatted,
                 audioDuration: Double(samples.count) / Double(ParakeetEngine.sampleRate),
-                inferenceDuration: completed.inferenceSeconds + result.inferenceDurationSeconds
+                inferenceDuration: inferenceDuration
             ))
         }
     }
@@ -458,243 +375,24 @@ final class DictationSession {
     }
 
     private func endCapture() {
-        cache = PreviewCache()
         capture = nil
     }
 
-    private func cancelIdleUnload() {
-        idleUnloadTask?.cancel()
-        idleUnloadTask = nil
-    }
-
-    private func scheduleIdleUnloadIfNeeded() {
-        cancelIdleUnload()
-        guard let delay = idleUnloadDelay,
-              modelStatus == .ready,
-              capture == nil,
-              !isFinishing,
-              warmUpTask == nil else { return }
-
-        idleUnloadTask = Task { [weak self, clock] in
-            try? await clock.sleep(for: delay)
-            guard !Task.isCancelled, let self else { return }
-            await self.unloadIfIdle()
-        }
-    }
-
-    /// Unloads only while nothing is loading. A warm-up that starts later waits for this unload
-    /// to finish first, so a stale unload can never empty a freshly loaded model.
-    private func unloadIfIdle() async {
-        guard capture == nil, !isFinishing, modelStatus == .ready, warmUpTask == nil, !isUnloading else { return }
-        idleUnloadTask = nil
-        modelStatus = .standby
-        isUnloading = true
-        await transcriber.unload()
-        isUnloading = false
-        logger.info("Unloaded Parakeet models while idle")
-    }
-
-    /// Frees the model only when the system is critically short of memory, and only for people who
-    /// opted into unloading. Routine pressure warnings are common on a busy Mac and would make the
-    /// next dictation wait for a reload.
-    private func handleMemoryPressure() {
-        guard idleUnloadDelay != nil, capture == nil, !isFinishing, heldTranscription == nil else { return }
-        cancelIdleUnload()
-        Task { [weak self] in await self?.unloadIfIdle() }
-    }
-
-    /// Unloads the model and loads it again, e.g. after its files were replaced.
-    func reloadModel() {
-        guard capture == nil, !isFinishing, warmUpTask == nil, !isUnloading else { return }
-        cancelIdleUnload()
-        modelStatus = .loading
-        isUnloading = true
-        Task {
-            await transcriber.unload()
-            isUnloading = false
-            warmUp()
-        }
-    }
-
     private func startPreview(for capture: Capture) {
-        let clock = clock
-        startPreview(for: capture, on: clock)
-    }
-
-    private func startPreview<C: Clock<Duration>>(for capture: Capture, on clock: C) {
-        previewTask?.cancel()
-        let interval = previewInterval
-        previewTask = Task { [weak self] in
-            var previousCount = self?.cache.offset ?? 0
-            var hadSpeechSinceLastPreview = false
-            var awaitingSettle = false
-            var idleTicks = 0
-            var next = clock.now.advanced(by: interval)
-            while !Task.isCancelled {
-                try? await clock.sleep(until: next, tolerance: nil)
-                guard !Task.isCancelled, let self, livePreviewEnabled else { return }
-                let tailCount = max(0, previousCount - cache.offset)
-                next = clock.now.advanced(by: Self.adaptivePreviewInterval(base: interval, tailSampleCount: tailCount))
-                guard modelStatus == .ready else { continue }
-
-                let isTranscript = capture.destination == .transcript
-                @MainActor func idleTick() {
-                    if awaitingSettle {
-                        awaitingSettle = false
-                        idleTicks = 1
-                        publishUpdate(preview.settleStep(commitTrailingPeriod: false), isTranscript: isTranscript)
-                    } else if preview.hasUnconfirmedCandidate {
-                        idleTicks += 1
-                        if idleTicks == 2 {
-                            hadSpeechSinceLastPreview = false
-                            publishUpdate(preview.settleStep(commitTrailingPeriod: false), isTranscript: isTranscript)
-                        } else if idleTicks >= Self.longSilencePeriodIdleTicks {
-                            hadSpeechSinceLastPreview = false
-                            idleTicks = 0
-                            publishUpdate(preview.settleStep(commitTrailingPeriod: true), isTranscript: isTranscript)
-                        }
-                    }
-                }
-                let snapshot = audio.previewSamples(from: cache.offset, since: previousCount)
-                let newSampleCount = (snapshot?.count ?? previousCount) - previousCount
-
-                if snapshot == nil || newSampleCount < Self.previewMinNewSamples {
-                    if let snapshot, newSampleCount > 0, hadSpeechSinceLastPreview {
-                        previousCount = snapshot.count
-                        hadSpeechSinceLastPreview = false
-                        idleTicks = 0
-                        let succeeded = await runPreviewPass(
-                            snapshot: snapshot,
-                            isTranscript: isTranscript,
-                            formatting: self.capture?.formatting ?? capture.formatting,
-                            settled: true
-                        )
-                        if !succeeded {
-                            hadSpeechSinceLastPreview = true
-                        } else {
-                            awaitingSettle = preview.hasUnconfirmedCandidate
-                        }
-                    } else {
-                        idleTick()
-                    }
-                    continue
-                }
-
-                guard let snapshot else { continue }
-                previousCount = snapshot.count
-
-                let isSettlingPass: Bool
-                if Self.hasVoiceActivity(in: snapshot.samples, trailingCount: newSampleCount) {
-                    hadSpeechSinceLastPreview = true
-                    awaitingSettle = false
-                    idleTicks = 0
-                    isSettlingPass = false
-                } else if hadSpeechSinceLastPreview {
-                    hadSpeechSinceLastPreview = false
-                    idleTicks = 0
-                    isSettlingPass = true
-                } else {
-                    idleTick()
-                    continue
-                }
-
-                let succeeded = await runPreviewPass(
-                    snapshot: snapshot,
-                    isTranscript: isTranscript,
-                    formatting: self.capture?.formatting ?? capture.formatting,
-                    settled: isSettlingPass
-                )
-                if !succeeded {
-                    hadSpeechSinceLastPreview = true
-                } else if isSettlingPass {
-                    awaitingSettle = preview.hasUnconfirmedCandidate
-                }
-            }
+        preview.start(audio: audio, use: capture.use) { [weak self] in
+            capture.destination == .transcript ? self?.capture?.formatting ?? capture.formatting : nil
         }
     }
 
-    private func runPreviewPass(
-        snapshot: (samples: [Float], count: Int),
-        isTranscript: Bool,
-        formatting: TranscriptFormatting,
-        settled: Bool
-    ) async -> Bool {
-        do {
-            var start = 0
-            let chunk = ParakeetEngine.maxChunkSamples
-            while snapshot.samples.count - start > chunk {
-                let frozen = try await transcriber.transcribe(
-                    samples: Array(snapshot.samples[start..<start + chunk])
-                )
-                try Task.checkCancellation()
-                cache.commit(frozen)
-                start += ParakeetEngine.chunkStepSamples
-            }
-            let samples = start == 0 ? snapshot.samples : Array(snapshot.samples[start...])
-            let result = try await transcriber.transcribe(samples: samples)
-            try Task.checkCancellation()
-            cache.tail = (snapshot.count, result)
-            let text = cache.text(endingWith: result).trimmingCharacters(in: .whitespacesAndNewlines)
-            let formatted = isTranscript ? formatting.applyWithMetadata(to: text) : TranscriptFormatting.Result(text: text, appliedVoiceCorrection: false)
-            publishUpdate(
-                preview.observeStep(
-                    formatted.text,
-                    settled: settled,
-                    appliedVoiceCorrection: formatted.appliedVoiceCorrection
-                ),
-                isTranscript: isTranscript
-            )
-            consecutivePreviewFailures = 0
-            if previewFailure != nil { previewFailure = nil }
-            return true
-        } catch {
-            if Task.isCancelled { return true }
-            consecutivePreviewFailures += 1
-            if consecutivePreviewFailures >= Self.previewFailureLimit, previewFailure == nil {
-                logger.error("Live preview failed \(self.consecutivePreviewFailures, privacy: .public) times: \(error.localizedDescription, privacy: .public)")
-                previewFailure = "Live preview isn’t working. Your text will appear when you stop."
-            }
-            return false
-        }
-    }
-
-    private func publishUpdate(_ update: PreviewStabilizer.Update, isTranscript: Bool) {
-        guard update.confirmed != nil || update.committed != nil else { return }
-        liveTranscript = preview.confirmed
-        committedTranscript = preview.committed
-        inProgressTranscript = preview.inProgress
-        onPreviewChanged?()
-        if isTranscript {
-            if let confirmed = update.confirmed { onTranscriptPreview?(confirmed) }
-            if let committed = update.committed {
-                if update.isVoiceCorrection {
-                    onCommittedVoiceCorrection?(committed)
-                } else {
-                    onCommittedTranscript?(committed)
-                }
+    private func publish(_ update: PreviewStabilizer.Update) {
+        if let confirmed = update.confirmed { onTranscriptPreview?(confirmed) }
+        if let committed = update.committed {
+            if update.isVoiceCorrection {
+                onCommittedVoiceCorrection?(committed)
+            } else {
+                onCommittedTranscript?(committed)
             }
         }
-    }
-
-    private func endPreview() {
-        previewTask?.cancel()
-        previewTask = nil
-        preview = PreviewStabilizer(commitMode: streamingCommitMode)
-        liveTranscript = ""
-        committedTranscript = ""
-        inProgressTranscript = ""
-    }
-
-    private static func hasVoiceActivity(in samples: [Float], trailingCount: Int) -> Bool {
-        let count = min(trailingCount, samples.count)
-        guard count > 0 else { return false }
-        let start = samples.count - count
-        var energy: Float = 0
-        for i in start..<samples.count {
-            let sample = samples[i]
-            energy += sample * sample
-        }
-        return (energy / Float(count)) >= previewEnergyThresholdSquared
     }
 }
 
@@ -741,22 +439,5 @@ private final class MeterMailbox: @unchecked Sendable {
         guard !hopPending else { return false }
         hopPending = true
         return true
-    }
-}
-
-/// Calls `handler` on the main actor when the system reports critical memory pressure.
-private final class MemoryPressureMonitor {
-    private let source: DispatchSourceMemoryPressure
-
-    init(handler: @escaping @MainActor @Sendable () -> Void) {
-        source = DispatchSource.makeMemoryPressureSource(eventMask: .critical, queue: .main)
-        source.setEventHandler {
-            MainActor.assumeIsolated { handler() }
-        }
-        source.resume()
-    }
-
-    deinit {
-        source.cancel()
     }
 }

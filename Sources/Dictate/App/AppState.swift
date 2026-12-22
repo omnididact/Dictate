@@ -33,45 +33,34 @@ final class AppState {
     var isAccessibilityGranted: Bool = TextInjector.isAccessibilityGranted
     var hasAutoPastePermission = TextInjector.canAutoPaste
     var availablePromptProviders: Set<PromptProvider> = []
-    var activeTarget: DictationTarget?
-    var isTargetLocked = false
-    var isTargetInBackground = false
-    var liveBufferNotice = false
-    // `liveTypingStatus` is derived in AppState+LiveTyping from these and the recording state.
-    var liveTyperHealth: LiveTyperHealth?
-    /// A focus change that arrived during a live-typing handoff, handled when it finishes.
-    var pendingFocusEvent: FocusChangeEvent?
-    /// Removes live text when prompt mode turns on mid-recording; awaited before typing resumes.
-    var promptRevertTask: Task<Void, Never>?
+    /// Where the current recording's words go; replaced whole for each recording.
+    var output = LiveOutput()
     var launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
     /// True while onboarding's "Try it" step is on screen, so the pill treats that dictation as practice.
     var practiceDictationActive = false
-    /// Mirrors whether the pill's live transcript drawer is open (set by the pill controller).
-    var pillTranscriptExpanded = false
     /// A dictation asked for while the previous one was still transcribing; it starts as soon as that ends.
     var pendingStart: PendingStart?
     /// The running `session.finish()`; Escape cancels it while the state is `.transcribing`.
     var finishTask: Task<Void, Never>?
     var lastDelivery: TextInjector.Delivery?
-    var modelDownloadProgress: Double?
-    var modelDownloadError: String?
-    var promptRecording = false
-    var showOriginalPrompt = false
     var launchAtLoginError: String?
     var learner = VocabularyLearner()
     var learning: (typer: LiveTyper, anchor: LiveTyper.EditAnchor)?
-    var selection: TextSelectionSnapshot?
-    var spokenEdit: String?
+    /// The open Enhanced prompt review. Setting it is the only thing that switches the keyboard's prompt keys.
+    var review: PromptReview? {
+        didSet {
+            guard review != nil || oldValue != nil else { return }
+            if review == nil { closingReview = oldValue }
+            keyboard.setPromptActive(review != nil, review: review?.isEnhancing == false ? review : nil)
+        }
+    }
+    /// The review that just ended. The pill still draws it while it moves to the next state.
+    private(set) var closingReview: PromptReview?
     var enhancement: Task<Void, Never>?
     var previousApplication: NSRunningApplication?
-    var pasteDestination: TextInjector.Destination?
-    var liveTyper: LiveTyper?
     var undoableInsertion: LiveTyper?
     var undoExpiry: Task<Void, Never>?
     var accessibilityPollTask: Task<Void, Never>?
-    var handoffCommittedPrefix = ""
-    var handoffTask: Task<Void, Never>?
-    var handoffInProgress = false
     var feedbackTask: Task<Void, Never>?
     var pillHovered = false
     var isCalibratingVoice = false
@@ -92,6 +81,7 @@ final class AppState {
     let promptEnhancerOverride: (@Sendable (PromptProvider, PromptStyle, EnhancementContext, String, String?) async throws -> String)?
     let copyHandler: (String) -> Void
     let destinationProvider: @MainActor (NSRunningApplication?) -> TextInjector.Destination?
+    let selectionProvider: @MainActor (NSRunningApplication) -> TextSelectionSnapshot?
     let deliverHandler: @MainActor (String, Bool, TextInjector.Destination?, TextSelectionSnapshot?, Bool) async -> TextInjector.Delivery
 
     var onCollapseTranscript: (() -> Void)?
@@ -102,13 +92,13 @@ final class AppState {
     var onClosePopover: (() -> Void)?
     var onPillVisibilityNeedsUpdate: (() -> Void)?
 
-    var modelStatus: ModelStatus {
-        if let modelDownloadProgress { return .downloading(modelDownloadProgress) }
-        if let modelDownloadError { return .error(modelDownloadError) }
-        return session.modelStatus
-    }
-    var isModelMissing: Bool { !modelPath.isEmpty && !ModelDownload.isComplete(URL(fileURLWithPath: modelPath)) }
-    var modelPath: String { session.modelPath }
+    var activeTarget: DictationTarget? { output.status.target }
+    var isTargetLocked: Bool { output.status.isLocked }
+    var isTargetInBackground: Bool { output.status.isInBackground }
+    var promptRecording: Bool { output.isPaused }
+    var model: SpeechModel { session.model }
+    var modelStatus: ModelStatus { model.status }
+    var modelPath: String { model.path }
     var waveformLevels: [Float] { session.waveformLevels }
     var audioSpectrum: AudioSpectrum { session.audioSpectrum }
     var recordingSeconds: Int { session.recordingSeconds }
@@ -256,7 +246,7 @@ final class AppState {
     var idleUnloadOption: IdleUnloadOption {
         didSet {
             defaults.set(idleUnloadOption.rawValue, forKey: Keys.idleUnloadSeconds)
-            session.idleUnloadDelay = idleUnloadOption.duration
+            model.idleUnloadDelay = idleUnloadOption.duration
         }
     }
 
@@ -304,6 +294,7 @@ final class AppState {
         promptEnhancerOverride: (@Sendable (PromptProvider, PromptStyle, EnhancementContext, String, String?) async throws -> String)? = nil,
         copyHandler: @escaping (String) -> Void = { TextInjector.copyToClipboard($0) },
         destinationProvider: @escaping @MainActor (NSRunningApplication?) -> TextInjector.Destination? = { TextInjector.destination(previousApplication: $0) },
+        selectionProvider: @escaping @MainActor (NSRunningApplication) -> TextSelectionSnapshot? = { AppState.editableSelection(in: $0) },
         deliverHandler: @escaping @MainActor (String, Bool, TextInjector.Destination?, TextSelectionSnapshot?, Bool) async -> TextInjector.Delivery = {
             await TextInjector.deliver($0, autoPaste: $1, destination: $2, selection: $3, autoFocus: $4)
         }
@@ -317,6 +308,7 @@ final class AppState {
         self.promptEnhancerOverride = promptEnhancerOverride
         self.copyHandler = copyHandler
         self.destinationProvider = destinationProvider
+        self.selectionProvider = selectionProvider
         self.deliverHandler = deliverHandler
         self.promptProvider = PromptProvider(rawValue: defaults.string(forKey: Keys.promptProvider) ?? "") ?? .codex
         self.promptStyle = PromptStyle(rawValue: defaults.string(forKey: Keys.promptStyle) ?? "") ?? .code
@@ -363,11 +355,11 @@ final class AppState {
 
         self.session.livePreviewEnabled = self.livePreviewEnabled
         self.session.streamingCommitMode = self.streamingCommitMode
-        self.session.idleUnloadDelay = self.idleUnloadOption.duration
+        self.session.model.idleUnloadDelay = self.idleUnloadOption.duration
         syncVoiceGate()
         configureCallbacks()
         if autoWarmUp {
-            loadAndWarmModel()
+            model.load()
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let providers = await Task.detached(priority: .utility) {
@@ -399,13 +391,9 @@ final class AppState {
             guard let self, dictationState == .listening else { return }
             stopAndTranscribe()
         }
-        keyboard.onShortcutDown = { [weak self] in self?.session.prewarm() }
+        keyboard.onShortcutDown = { [weak self] in self?.model.prewarm() }
         keyboard.onSystemSuspend = { [weak self] in self?.handleSystemSuspend() }
         keyboard.onUndoInvalidated = { [weak self] in self?.invalidateUndo() }
-        session.onPreviewChanged = { [weak self] in
-            guard let self, pillTranscriptExpanded else { return }
-            onPillVisibilityNeedsUpdate?()
-        }
         keyboard.onAction = { [weak self] action in
             guard let self else { return false }
             switch action {
@@ -439,20 +427,20 @@ final class AppState {
             self?.onMenuBarNeedsUpdate?()
         }
         keyboard.onReviewKey = { [weak self] action in
-            guard let self, case .promptReview(let review) = dictationState else { return }
+            guard let self, let review = shownReview else { return }
             switch action {
             case .confirm:
                 if review.failure == nil { confirmPrompt() }
             case .toggleOriginal:
-                if review.entry.enhanced != nil { showOriginalPrompt.toggle() }
+                if review.entry.enhanced != nil { self.review?.showOriginal.toggle() }
             case .copy:
                 if !review.isDraft { acceptPrompt(copyOnly: true) }
             case .retry:
                 if !review.isDraft { retryPrompt() }
             }
         }
-        session.onCommittedTranscript = { [weak self] in self?.typeLive($0, allowShrink: false) }
-        session.onCommittedVoiceCorrection = { [weak self] in self?.typeLive($0, allowShrink: true) }
+        session.onCommittedTranscript = { [weak self] in self?.output.commit($0) }
+        session.onCommittedVoiceCorrection = { [weak self] in self?.output.commit($0, allowShrink: true) }
         session.onCaptureEnded = { [weak self] in
             guard let self else { return }
             keyboard.recordingEnded()

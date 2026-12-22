@@ -80,11 +80,11 @@ extension TextInjector {
     static func retypeAsync(
         from old: String,
         to new: String,
-        in pid: pid_t,
+        in field: any FieldAccess,
         maxBackspaces: Int? = nil,
         allowShrink: Bool = false
     ) async -> RetypeOutcome {
-        guard canAutoPaste, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+        guard field.canAutoPaste, field.isFrontmost else {
             return RetypeOutcome(completed: false, resultingText: old)
         }
         guard old != new else {
@@ -106,16 +106,15 @@ extension TextInjector {
             }
         }
 
-        let source = privateEventSource()
+        let press = field.keyboard()
         var current = old
 
         if edit.deletions > 0 {
             for i in 0..<edit.deletions {
-                guard !Task.isCancelled,
-                      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                guard !Task.isCancelled, field.isFrontmost else {
                     return RetypeOutcome(completed: false, resultingText: current)
                 }
-                await postKeyAsync(CGKeyCode(kVK_Delete), to: pid, source: source)
+                await press(.delete)
                 if !current.isEmpty { current.removeLast() }
                 if i + 1 < edit.deletions {
                     try? await Task.sleep(for: Pacing.deleteGap)
@@ -127,7 +126,7 @@ extension TextInjector {
         }
 
         if !edit.insertion.isEmpty {
-            return await postInsertionAsync(edit.insertion, into: current, pid: pid, source: source)
+            return await postInsertionAsync(edit.insertion, into: current, field: field, press: press)
         }
 
         return RetypeOutcome(completed: true, resultingText: current)
@@ -140,8 +139,8 @@ extension TextInjector {
     private static func postInsertionAsync(
         _ insertion: Substring,
         into initial: String,
-        pid: pid_t,
-        source: CGEventSource?
+        field: any FieldAccess,
+        press: @MainActor (Keystroke) async -> Void
     ) async -> RetypeOutcome {
         var current = initial
         let lines = insertion.split(separator: "\n", omittingEmptySubsequences: false)
@@ -149,11 +148,10 @@ extension TextInjector {
             if !line.isEmpty {
                 let slices = utf16Chunks(of: String(line), maxUnits: 20)
                 for (sliceIndex, slice) in slices.enumerated() {
-                    guard !Task.isCancelled,
-                          NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                    guard !Task.isCancelled, field.isFrontmost else {
                         return RetypeOutcome(completed: false, resultingText: current)
                     }
-                    await postUnicodeSliceAsync(slice, to: pid, source: source)
+                    await press(.text(slice))
                     current.append(String(decoding: slice, as: UTF16.self))
                     if sliceIndex + 1 < slices.count {
                         try? await Task.sleep(for: Pacing.chunkGap)
@@ -161,12 +159,11 @@ extension TextInjector {
                 }
             }
             if lineIndex + 1 < lines.count {
-                guard !Task.isCancelled,
-                      NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+                guard !Task.isCancelled, field.isFrontmost else {
                     return RetypeOutcome(completed: false, resultingText: current)
                 }
                 try? await Task.sleep(for: Pacing.chunkGap)
-                await postKeyAsync(CGKeyCode(kVK_Return), flags: .maskShift, to: pid, source: source)
+                await press(.shiftReturn)
                 current.append("\n")
                 try? await Task.sleep(for: Pacing.chunkGap)
             }
@@ -201,7 +198,7 @@ extension TextInjector {
         return (i, j)
     }
 
-    private static func privateEventSource() -> CGEventSource? {
+    static func privateEventSource() -> CGEventSource? {
         let source = CGEventSource(stateID: .privateState)
         source?.localEventsSuppressionInterval = 0
         return source
@@ -222,7 +219,7 @@ extension TextInjector {
         await postKeyAsync(CGKeyCode(kVK_Return), to: pid, source: privateEventSource())
     }
 
-    private static func postKeyAsync(
+    static func postKeyAsync(
         _ key: CGKeyCode,
         flags: CGEventFlags = [],
         to pid: pid_t,
@@ -255,7 +252,7 @@ extension TextInjector {
         return chunks
     }
 
-    private static func postUnicodeSliceAsync(
+    static func postUnicodeSliceAsync(
         _ slice: [UInt16],
         to pid: pid_t,
         source: CGEventSource?

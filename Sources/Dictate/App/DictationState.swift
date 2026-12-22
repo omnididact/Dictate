@@ -37,13 +37,10 @@ enum DictationState: Equatable, Sendable {
     case listening
     case transcribing
     case enhancing(String)
-    case promptReview(PromptReview)
+    /// `AppState.review` is on screen.
+    case promptReview
     case completed(TranscriptionEntry, pasted: Bool)
     case error(String)
 
-    var isReview: Bool {
-        if case .promptReview = self { return true }
-        return false
-    }
+    var isReview: Bool { self == .promptReview }
 }
-

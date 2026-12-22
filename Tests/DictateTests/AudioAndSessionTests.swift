@@ -90,8 +90,8 @@ struct AudioAndSessionTests {
     @Test func stopClosesTheMicBeforeTranscriptionFinishes() async throws {
         let audio = CountingAudio(samples: Array(repeating: 0.2, count: 16_000))
         let session = DictationSession(audio: audio, transcriber: DelayedTranscriber(text: "Hello there."), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
         var ended = 0
         session.onCaptureEnded = { ended += 1 }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: .init(dictionary: [], spokenPrefix: nil)))
@@ -115,8 +115,8 @@ struct AudioAndSessionTests {
     @Test func formattingResolvedAfterTheMicOpensIsUsed() async throws {
         let audio = CountingAudio(samples: Array(repeating: 0.2, count: 16_000))
         let session = DictationSession(audio: audio, transcriber: DelayedTranscriber(text: "quick fox"), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: .init(dictionary: [], spokenPrefix: nil)))
         session.updateFormatting(.init(dictionary: [DictionaryEntry(heardAs: "quick fox", spelling: "QuickFox")], spokenPrefix: nil))
         guard case .transcript(let entry) = try await session.finish() else {
@@ -144,8 +144,8 @@ struct AudioAndSessionTests {
         let audio = GrowingAudio()
         let session = DictationSession(audio: audio, transcriber: FailingPreviewTranscriber(),
                                        previewInterval: .milliseconds(10), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: .init(dictionary: [], spokenPrefix: nil)))
         try await waitUntil { session.previewFailure != nil }
         #expect(session.previewFailure != nil)
@@ -156,13 +156,13 @@ struct AudioAndSessionTests {
         let transcriber = SlowUnloadTranscriber()
         let session = DictationSession(audio: CountingAudio(samples: []), transcriber: transcriber,
                                        idleUnloadDelay: .milliseconds(30))
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .standby }
-        #expect(session.modelStatus == .standby)
-        session.idleUnloadDelay = nil
-        session.prewarm()
-        try await waitUntil { session.modelStatus == .ready }
-        #expect(session.modelStatus == .ready)
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .standby }
+        #expect(session.model.status == .standby)
+        session.model.idleUnloadDelay = nil
+        session.model.prewarm()
+        try await waitUntil { session.model.status == .ready }
+        #expect(session.model.status == .ready)
         try await Task.sleep(for: .milliseconds(250))
         #expect(await transcriber.loaded)
     }
@@ -175,8 +175,8 @@ struct AudioAndSessionTests {
         let session = DictationSession(audio: CountingAudio(samples: Array(repeating: 0.2, count: 16_000)),
                                        transcriber: DelayedTranscriber(text: "First.", delay: .milliseconds(300)),
                                        idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
         let appState = AppState(defaults: defaults, session: session, keyboard: DictationKeyboard(hotkeys: SuspendingHotkeys()),
                                 isMicrophoneAuthorized: { true }, copyHandler: { _ in },
                                 destinationProvider: { _ in nil }, deliverHandler: { _, _, _, _, _ in .pasted })
@@ -203,8 +203,8 @@ struct AudioAndSessionTests {
                                        transcriber: DelayedTranscriber(text: "Never.", delay: .seconds(2)),
                                        idleUnloadDelay: nil)
         session.livePreviewEnabled = false
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
         var delivered: [String] = []
         let appState = AppState(defaults: defaults, session: session, keyboard: DictationKeyboard(hotkeys: hotkeys),
                                 isMicrophoneAuthorized: { true }, copyHandler: { _ in },
@@ -232,8 +232,8 @@ struct AudioAndSessionTests {
         let hotkeys = SuspendingHotkeys()
         let session = DictationSession(audio: CountingAudio(samples: Array(repeating: 0.2, count: 16_000)),
                                        transcriber: DelayedTranscriber(text: "Before sleep."), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
         var copied: [String] = []
         var delivered: [String] = []
         let keyboard = DictationKeyboard(hotkeys: hotkeys)

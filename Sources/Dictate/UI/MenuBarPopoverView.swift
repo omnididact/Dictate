@@ -24,7 +24,7 @@ struct MenuBarPopoverView: View {
             case .ready: return "Ready"
             case .loading: return "Loading voice model…"
             case .standby: return "Ready · model loads when you start"
-            case .error: return appState.modelDownloadError != nil ? "Model download failed" : "Voice model error"
+            case .error: return appState.model.downloadError != nil ? "Model download failed" : "Voice model error"
             }
         }
     }
@@ -85,11 +85,18 @@ struct MenuBarPopoverView: View {
             if case .error = appState.modelStatus {
                 MenuBarRowButton(
                     symbol: "arrow.clockwise",
-                    title: appState.modelDownloadError != nil ? "Retry model download"
-                        : appState.canRedownloadModel ? "Download voice model again" : "Reload voice model"
+                    title: appState.model.downloadError != nil ? "Retry model download"
+                        : appState.model.canRedownload ? "Download voice model again" : "Reload voice model"
                 ) {
                     onClose()
-                    if appState.canRedownloadModel { appState.redownloadModel() } else { appState.loadAndWarmModel() }
+                    appState.model.retry()
+                }
+            }
+
+            if appState.canRetryRecording {
+                MenuBarRowButton(symbol: "arrow.clockwise", title: "Retry last recording") {
+                    onClose()
+                    appState.retryHeldRecording()
                 }
             }
 

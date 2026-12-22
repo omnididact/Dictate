@@ -11,11 +11,15 @@ Each release lists what changed for people who use Dictate.
 ### Changed
 
 - While you dictate, the line under the pill shows the icon of the app your words are going into instead of an arrow.
+- The pill says “Still working” when live text stops coming while you speak.
 
 ### Fixed
 
 - Pressing the dictation shortcut no longer shows “Loading model…” and makes you wait every so often. The model now stays loaded by default instead of unloading after a period of idle time, and it is no longer unloaded on routine memory-pressure warnings, only when macOS is critically short of memory and you chose an idle timeout. If you set a timeout earlier, you can switch it to Never in Settings › Local engine › Unload when idle.
 - The cursor no longer ends up one character before the end of your dictation (usually in front of the final period) in apps where Dictate types through Accessibility, such as Notes, Mail and TextEdit.
+- A transcription that fails no longer loses what you said. Dictate copies the text it had so far and keeps the recording, and “Retry last recording” in the menu bar transcribes it again.
+- History keeps your last 500 dictations instead of silently dropping everything after 40, and says so in Settings.
+- An enhanced prompt no longer loses its first words when you moved between text fields before switching to prompt mode.
 
 ## 1.1.0
 

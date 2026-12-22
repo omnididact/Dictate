@@ -60,7 +60,7 @@ extension SettingsWindowView {
                             Text(message)
                                 .font(.system(size: 11))
                                 .foregroundStyle(DictateTheme.failure)
-                            Button("Retry model") { appState.loadAndWarmModel() }
+                            Button("Retry model") { appState.model.load() }
                                 .controlSize(.small)
                         }
                     }

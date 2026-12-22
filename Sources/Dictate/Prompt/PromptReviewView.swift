@@ -7,7 +7,7 @@ struct PromptReviewView: View {
     private var revision: PromptRevision? { review.entry.enhanced }
 
     private var actionTitle: String {
-        if appState.selection != nil { return review.isDraft ? "Enhance" : appState.autoPaste ? "Replace" : "Copy" }
+        if review.selection != nil { return review.isDraft ? "Enhance" : appState.autoPaste ? "Replace" : "Copy" }
         if review.isDraft { return "Enhance with \(appState.promptProvider.name)" }
         if review.failure != nil { return appState.autoPaste ? "Insert original" : "Copy original" }
         return appState.autoPaste ? "Insert" : "Copy"
@@ -17,7 +17,7 @@ struct PromptReviewView: View {
         VStack(spacing: 10) {
             HStack(spacing: 7) {
                 DictateIcon("sparkles").foregroundStyle(DictateTheme.prompt)
-                Text(appState.selection != nil ? "Selection" : review.isDraft ? "Clipboard" : "Prompt").fontWeight(.semibold)
+                Text(review.title).fontWeight(.semibold)
                     .fixedSize()
                 badgeMenu("\(appState.promptProvider.name) · \(PromptProvider.modelName(appState.promptModel))") {
                     Picker("Provider", selection: retrying(\.promptProvider)) {
@@ -68,19 +68,19 @@ struct PromptReviewView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             ScrollView {
-                Text(verbatim: review.text(original: appState.showOriginalPrompt))
+                Text(verbatim: review.text(original: review.showOriginal))
                     .lineLimit(nil)
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 2)
             }
-            .id(appState.showOriginalPrompt)
+            .id(review.showOriginal)
             .frame(maxHeight: .infinity)
             Divider()
             HStack(spacing: 10) {
                 if review.isDraft {
-                    if appState.selection != nil {
+                    if review.selection != nil {
                         Button { appState.toggleRecording() } label: {
                             DictateLabel("Speak edit", systemImage: "mic.fill")
                         }
@@ -143,9 +143,9 @@ struct PromptReviewView: View {
     }
 
     private func tab(_ title: String, original: Bool) -> some View {
-        let selected = appState.showOriginalPrompt == original
+        let selected = review.showOriginal == original
         return Button {
-            appState.showOriginalPrompt = original
+            appState.review?.showOriginal = original
         } label: {
             Text(title)
                 .frame(maxWidth: .infinity, minHeight: 24)

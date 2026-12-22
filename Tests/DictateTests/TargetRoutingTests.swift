@@ -376,8 +376,8 @@ struct TargetRoutingTests {
             previewInterval: .milliseconds(15),
             idleUnloadDelay: nil
         )
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         var committed: [String] = []
         session.onCommittedTranscript = { committed.append($0) }
@@ -602,8 +602,8 @@ struct TargetRoutingTests {
         let audio = MockRoutingAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let transcriber = MockRoutingTranscriber(text: "Make this sound clearer.")
         let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(20), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let app = NSRunningApplication.current
         let appState = AppState(
@@ -637,12 +637,9 @@ struct TargetRoutingTests {
         #expect(appState.promptRecording)
         appState.stopAndTranscribe()
         try await waitUntil {
-            if case .promptReview(let review) = appState.dictationState {
-                return review.entry.enhanced?.text == "Enhanced: Make this sound clearer."
-            }
-            return false
+            return appState.shownReview?.entry.enhanced?.text == "Enhanced: Make this sound clearer."
         }
-        if case .promptReview(let review) = appState.dictationState {
+        if let review = appState.shownReview {
             #expect(review.entry.enhanced?.text == "Enhanced: Make this sound clearer.")
         } else {
             Issue.record("Expected promptReview after toggling Enhance while muted")
@@ -693,8 +690,8 @@ struct TargetRoutingTests {
         let audio = MockRoutingAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let transcriber = MockRoutingTranscriber(text: "Button alignment is off by four pixels.")
         let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(50), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let backgroundApps = NSWorkspace.shared.runningApplications.filter {
             !$0.isTerminated && $0.activationPolicy == .prohibited && $0.localizedName != nil
@@ -763,8 +760,8 @@ struct TargetRoutingTests {
         let audio = MockRoutingAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let transcriber = MockRoutingTranscriber(text: "Move this transcript here.")
         let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(50), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let backgroundApps = NSWorkspace.shared.runningApplications.filter {
             !$0.isTerminated && $0.activationPolicy == .prohibited && $0.localizedName != nil
@@ -1054,24 +1051,25 @@ struct TargetRoutingTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(await InputFieldResolver.focusAndVerify(elemA, in: pidA))
 
-        let step1 = await TextInjector.retypeAsync(from: "", to: "What can we add?", in: pidA)
+        let macA = MacFieldAccess(pid: pidA)
+        let step1 = await TextInjector.retypeAsync(from: "", to: "What can we add?", in: macA)
         #expect(step1.completed)
-        let step2 = await TextInjector.retypeAsync(from: "What can we add?", to: "What can we add? In one app, having", in: pidA)
+        let step2 = await TextInjector.retypeAsync(from: "What can we add?", to: "What can we add? In one app, having", in: macA)
         #expect(step2.completed)
-        let step3 = await TextInjector.retypeAsync(from: "What can we add? In one app, having", to: "What can we add? In one app, Having a feature and so", in: pidA)
+        let step3 = await TextInjector.retypeAsync(from: "What can we add? In one app, having", to: "What can we add? In one app, Having a feature and so", in: macA)
         #expect(step3.completed)
-        let step4 = await TextInjector.retypeAsync(from: "What can we add? In one app, Having a feature and so", to: "What can we add? In one app, Having a feature and Like this.", in: pidA)
+        let step4 = await TextInjector.retypeAsync(from: "What can we add? In one app, Having a feature and so", to: "What can we add? In one app, Having a feature and Like this.", in: macA)
         #expect(step4.completed)
         let step5 = await TextInjector.retypeAsync(
             from: "What can we add? In one app, Having a feature and Like this.",
             to: "What can we add? In one app, Having a mode and Like this.",
-            in: pidA
+            in: macA
         )
         #expect(step5.completed)
         let step6 = await TextInjector.retypeAsync(
             from: "What can we add? In one app, Having a mode and Like this.",
             to: "What can we add? In one app, Having a mode and Like this. Works!",
-            in: pidA
+            in: macA
         )
         #expect(step6.completed)
         try await Task.sleep(for: .milliseconds(120))
