@@ -246,16 +246,17 @@ struct AppStateAndRegressionTests {
         }
 
         appState.previewClipboard(text: "fix bug in parser")
-        guard case .promptReview(let draft) = appState.dictationState else {
+        guard let draft = appState.shownReview else {
             Issue.record("Expected promptReview draft")
             return
         }
         #expect(draft.isDraft)
+        #expect(draft.title == "Clipboard")
         #expect(hotkeys.capturingEscape)
 
         appState.confirmPrompt()
         try await waitUntil { appState.dictationState.isReview }
-        guard case .promptReview(let failed) = appState.dictationState else {
+        guard let failed = appState.shownReview else {
             Issue.record("Expected failed review")
             return
         }
@@ -266,10 +267,9 @@ struct AppStateAndRegressionTests {
         appState.promptStyle = .general
         appState.retryPrompt()
         try await waitUntil {
-            if case .promptReview(let r) = appState.dictationState { return r.entry.enhanced != nil }
-            return false
+            return appState.shownReview?.entry.enhanced != nil
         }
-        guard case .promptReview(let enhanced) = appState.dictationState else {
+        guard let enhanced = appState.shownReview else {
             Issue.record("Expected enhanced review")
             return
         }
@@ -316,8 +316,7 @@ struct AppStateAndRegressionTests {
 
         appState.promptShortcut()
         try await waitUntil {
-            if case .promptReview(let r) = appState.dictationState { return r.entry.enhanced != nil }
-            return false
+            return appState.shownReview?.entry.enhanced != nil
         }
 
         #expect(appState.history.count == 1)
@@ -857,10 +856,7 @@ struct AppStateAndRegressionTests {
             ("pill-enhancing", .enhancing("Codex"), PillLayout.size(for: .enhancing("Codex")), false),
             ("pill-completed", .completed(todayEntry, pasted: true), PillLayout.size(for: .completed(todayEntry, pasted: true)), false),
             ("pill-completed-fallback", .completed(todayEntry, pasted: false), CGSize(width: 268, height: PillLayout.bar.height), false),
-            ("pill-error", .error("Claude Code: You've hit your 5-hour limit"), PillLayout.size(for: .error("Claude Code: You've hit your 5-hour limit")), false),
-            ("pill-review-draft", .promptReview(PromptReview(entry: todayEntry, failure: nil)), PillLayout.canvas, false),
-            ("pill-review-enhanced", .promptReview(PromptReview(entry: enhancedEntry, failure: nil)), PillLayout.canvas, false),
-            ("pill-review-failure", .promptReview(PromptReview(entry: todayEntry, failure: "Claude Code: You've hit your 5-hour limit · resets 6pm")), PillLayout.canvas, false)
+            ("pill-error", .error("Claude Code: You've hit your 5-hour limit"), PillLayout.size(for: .error("Claude Code: You've hit your 5-hour limit")), false)
         ]
 
         for (name, state, size, expanded) in pillStates {
@@ -872,18 +868,31 @@ struct AppStateAndRegressionTests {
             try render(PillView(appState: appState, presentation: presentation), size: PillLayout.canvas, name: name)
         }
 
+        let draftReview = PromptReview(origin: .clipboard, entry: todayEntry)
+        let enhancedReview = PromptReview(origin: .prompt, entry: enhancedEntry)
+        let failedReview = PromptReview(origin: .prompt, entry: todayEntry,
+                                        failure: "Claude Code: You've hit your 5-hour limit · resets 6pm")
+        for (name, review) in [("draft", draftReview), ("enhanced", enhancedReview), ("failure", failedReview)] {
+            appState.review = review
+            let presentation = PillPresentation()
+            presentation.state = .promptReview
+            presentation.size = PillLayout.canvas
+            try render(PillView(appState: appState, presentation: presentation),
+                       size: PillLayout.canvas, name: "pill-review-\(name)")
+        }
+
         try render(
-            PromptReviewView(appState: appState, review: PromptReview(entry: todayEntry, failure: nil))
+            PromptReviewView(appState: appState, review: draftReview)
                 .font(DictateTheme.text).foregroundStyle(.white).environment(\.colorScheme, .dark),
             size: PillLayout.canvas, name: "review-direct-draft"
         )
         try render(
-            PromptReviewView(appState: appState, review: PromptReview(entry: enhancedEntry, failure: nil))
+            PromptReviewView(appState: appState, review: enhancedReview)
                 .font(DictateTheme.text).foregroundStyle(.white).environment(\.colorScheme, .dark),
             size: PillLayout.canvas, name: "review-direct-enhanced"
         )
         try render(
-            PromptReviewView(appState: appState, review: PromptReview(entry: todayEntry, failure: "Claude Code: You've hit your 5-hour limit · resets 6pm"))
+            PromptReviewView(appState: appState, review: failedReview)
                 .font(DictateTheme.text).foregroundStyle(.white).environment(\.colorScheme, .dark),
             size: PillLayout.canvas, name: "review-direct-failure"
         )
@@ -960,10 +969,9 @@ struct AppStateAndRegressionTests {
         appState.previewClipboard(text: "fix flaky test")
         appState.confirmPrompt()
         try await waitUntil {
-            if case .promptReview(let r) = appState.dictationState { return r.entry.enhanced != nil }
-            return false
+            return appState.shownReview?.entry.enhanced != nil
         }
-        guard case .promptReview(let review) = appState.dictationState else {
+        guard let review = appState.shownReview else {
             Issue.record("Expected fallback review")
             return
         }

@@ -70,9 +70,11 @@ struct PromptReviewTests {
         defer { UserDefaults.standard.removePersistentDomain(forName: harness.suite) }
 
         #expect(appState.openSelectionIfAvailable())
-        #expect(appState.dictationState.isReview)
+        #expect(appState.shownReview?.isDraft == true)
+        #expect(appState.review?.title == "Selection")
         appState.toggleRecording()
         #expect(appState.dictationState == .listening)
+        #expect(appState.isEditingSelection)
         appState.toggleRecording()
         try await waitUntil { appState.dictationState.isReview }
         #expect(harness.recorder.instruction == "make it shorter")
@@ -86,6 +88,7 @@ struct PromptReviewTests {
         #expect(delivered.selection?.text == "Hello there")
         #expect(delivered.destination?.application == .current)
         #expect(appState.history.isEmpty)
+        #expect(appState.review == nil)
         #expect(!harness.hotkeys.capturingEscape)
     }
 
@@ -112,5 +115,24 @@ struct PromptReviewTests {
 
         #expect(!harness.hotkeys.capturingEscape)
         #expect(appState.canSwitchToPrompt)
+    }
+
+    @Test func aReviewYieldsAnOutcomeOnlyOnceThereIsAVersionToTake() {
+        var review = PromptReview(origin: .prompt,
+                                  entry: TranscriptionEntry(text: "raw", audioDuration: 1, inferenceDuration: 0.1))
+        if review.accept(copyOnly: false) != nil { Issue.record("A draft has no version to take") }
+
+        review.entry.enhanced = PromptRevision(text: "rewritten", provider: .codex, style: .code)
+        guard case .insert(let inserted, _) = review.accept(copyOnly: false) else {
+            Issue.record("Expected insert")
+            return
+        }
+        #expect(inserted.text == "rewritten")
+        review.showOriginal = true
+        guard case .copy(let copied) = review.accept(copyOnly: true) else {
+            Issue.record("Expected copy")
+            return
+        }
+        #expect(copied.text == "raw")
     }
 }

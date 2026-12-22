@@ -31,7 +31,7 @@ struct PillView: View {
                     .allowsHitTesting(false)
             } else {
                 ZStack {
-                    if case .promptReview(let review) = presentation.state {
+                    if presentation.state == .promptReview, let review = appState.review ?? appState.closingReview {
                         PromptReviewView(appState: appState, review: review)
                             .frame(width: PillLayout.canvas.width, height: PillLayout.canvas.height)
                             .transition(.opacity)
@@ -166,13 +166,13 @@ struct PillView: View {
             }
         case .listening:
             HStack(spacing: Self.clusterGap) {
-                if appState.selection == nil && appState.dictionaryVoiceTarget == nil {
+                if !appState.isEditingSelection && appState.dictionaryVoiceTarget == nil {
                     muteButton
                     if appState.canToggleTargetLock {
                         targetLockIconButton
                     }
                     expandButton
-                } else if appState.selection != nil && (presentation.expanded || appState.showEnhanceStreamInPill) {
+                } else if appState.isEditingSelection && (presentation.expanded || appState.showEnhanceStreamInPill) {
                     expandButton
                 }
                 if appState.canSwitchToPrompt && !appState.availablePromptProviders.isEmpty {
@@ -296,9 +296,9 @@ struct PillView: View {
     }
 
     private var recording: some View {
-        let showLabel = presentation.expanded || appState.selection != nil
+        let showLabel = presentation.expanded || appState.isEditingSelection
         let labelText: String = {
-            if appState.selection != nil { return "Speak your edit" }
+            if appState.isEditingSelection { return "Speak your edit" }
             if appState.modelStatus == .loading { return "Loading model…" }
             if appState.promptRecording { return "Enhance draft" }
             return "Live transcript"

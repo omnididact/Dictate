@@ -18,8 +18,8 @@ extension AppState {
         return TranscriptFormatting(
             dictionary: dictionary,
             spokenPrefix: spokenFormattingEnabled ? (prefix.isEmpty ? "literal" : prefix) : nil,
-            corrections: voiceCorrections && selection == nil,
-            stripShortTrailingPeriod: appContext == .code && selection == nil,
+            corrections: voiceCorrections && !isEditingSelection,
+            stripShortTrailingPeriod: appContext == .code && !isEditingSelection,
             clipboard: dictionaryUsesClipboard ? NSPasteboard.general.string(forType: .string) : nil
         )
     }
@@ -122,7 +122,7 @@ extension AppState {
         }
         guard dictationState != .listening else { return false }
         cancelVoiceCalibration()
-        let editing = dictationState.isReview && selection != nil && destination == .transcript && !prompt
+        let editing = shownReview?.selection != nil && destination == .transcript && !prompt
         if promptActive && !editing { dismissPrompt() }
         finishLearning()
         feedbackTask?.cancel()
@@ -153,7 +153,7 @@ extension AppState {
             }
             guard started else { return false }
             let isDictation = !editing && destination == .transcript
-            let plannedDestination = isDictation ? destinationProvider(previousApplication) : pasteDestination
+            let plannedDestination = isDictation ? destinationProvider(previousApplication) : review?.destination
             session.updateFormatting(makeTranscriptFormatting(targetBundle: plannedDestination?.application.bundleIdentifier))
             if pauseMediaWhileDictating { mediaController.pauseIfPlaying() }
             keyboard.recordingStarted(
@@ -162,11 +162,9 @@ extension AppState {
                 returnSubmits: returnSubmits && activationMode == .toggle
             )
             if editing {
-                spokenEdit = nil
+                review?.spokenEdit = nil
             } else if isDictation {
                 lastDelivery = nil
-                // The output owns the destination while recording.
-                pasteDestination = nil
             }
             output = makeOutput(destination: plannedDestination, isDictation: isDictation, paused: prompt || editing)
             if isDictation {
@@ -235,8 +233,7 @@ extension AppState {
         output.cancel()
         discardRecording()
         session.cancel()
-        dropSpokenEdit()
-        pasteDestination = nil
+        review = nil
         dictationState = .idle
     }
 
@@ -253,7 +250,6 @@ extension AppState {
         let enhance = promptRecording
         let previewText = dictionaryVoiceTarget != nil ? ""
             : session.previewCandidate.isEmpty ? session.liveTranscript : session.previewCandidate
-        pasteDestination = nil
         dictationState = .transcribing
         keyboard.transcriptionStarted()
         // Close the mic now, not when the task below gets to run.
@@ -292,14 +288,14 @@ extension AppState {
                 }
                 dictationState = .idle
             case .transcript(let entry):
-                if enhance, let selection {
-                    spokenEdit = entry.text
-                    pasteDestination = destination
-                    enhancePrompt(selection.entry)
+                if enhance, var edit = review, let selection = edit.selection {
+                    edit.spokenEdit = entry.text
+                    edit.destination = destination
+                    edit.entry = selection.entry
+                    self.enhance(edit)
                 } else if enhance {
                     appendHistory(entry)
-                    pasteDestination = destination
-                    enhancePrompt(entry)
+                    self.enhance(PromptReview(origin: .prompt, destination: destination, entry: entry))
                 } else if copyOnly {
                     appendHistory(entry)
                     copyHandler(entry.text)
@@ -311,9 +307,8 @@ extension AppState {
                 }
             case nil:
                 await finished.revert()
-                if let selection {
-                    pasteDestination = destination
-                    showDraft(selection.entry)
+                if let selection = review?.selection {
+                    show(PromptReview(origin: .selection(selection), destination: destination, entry: selection.entry))
                 } else {
                     dictationState = .idle
                 }
@@ -329,15 +324,8 @@ extension AppState {
     }
 
     private func abandonRecordingState() {
-        dropSpokenEdit()
+        review = nil
         discardRecording()
-    }
-
-    /// A spoken edit keeps its review open while recording; ending the recording early ends the review too.
-    private func dropSpokenEdit() {
-        if selection != nil { keyboard.setPromptActive(false) }
-        selection = nil
-        spokenEdit = nil
     }
 
     private func discardRecording() {

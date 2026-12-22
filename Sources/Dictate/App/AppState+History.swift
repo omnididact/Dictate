@@ -23,7 +23,7 @@ extension AppState {
     }
 
     func deleteEntry(_ entry: TranscriptionEntry) {
-        if case .promptReview(let review) = dictationState, review.entry.id == entry.id {
+        if shownReview?.entry.id == entry.id {
             dismissPrompt()
         }
         history.removeAll { $0.id == entry.id }

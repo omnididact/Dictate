@@ -294,7 +294,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
         if appState.pillTranscriptExpanded != isExpanded { appState.pillTranscriptExpanded = isExpanded }
         let size: CGSize
         if state == .listening {
-            let compact = appState.selection == nil
+            let compact = !appState.isEditingSelection
             size = PillLayout.listeningSize(
                 characters: 0,
                 expanded: isExpanded,
