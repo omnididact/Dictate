@@ -22,6 +22,8 @@ final class MemoryField: FieldAccess {
     /// How the field rewrites inserted text, like smart quotes or autocorrect.
     var autocorrect: (String) -> String = { $0 }
     var refusesWrites = false
+    /// Selecting works, but writing the text is refused.
+    var refusesText = false
     var keys: [Keystroke] = []
 
     var bundleIdentifier: String?
@@ -86,7 +88,7 @@ final class MemoryField: FieldAccess {
         return true
     }
     func replaceSelection(with text: String, in element: AXUIElement) -> Bool {
-        guard !refusesWrites else { return false }
+        guard !refusesWrites, !refusesText else { return false }
         insert(autocorrect(text), into: id(element))
         return true
     }
