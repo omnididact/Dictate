@@ -101,4 +101,16 @@ struct PromptReviewTests {
         #expect(appState.dictationState == .idle)
         #expect(!harness.hotkeys.capturingEscape)
     }
+
+    @Test func pastingFromHistoryEndsTheOpenReview() async throws {
+        let harness = try await makeHarness()
+        let appState = harness.appState
+        defer { UserDefaults.standard.removePersistentDomain(forName: harness.suite) }
+
+        appState.openSelectionIfAvailable()
+        appState.pasteEntry(TranscriptionEntry(text: "Older", audioDuration: 0, inferenceDuration: 0))
+
+        #expect(!harness.hotkeys.capturingEscape)
+        #expect(appState.canSwitchToPrompt)
+    }
 }
