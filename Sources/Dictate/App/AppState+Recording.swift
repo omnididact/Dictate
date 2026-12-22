@@ -18,8 +18,8 @@ extension AppState {
         return TranscriptFormatting(
             dictionary: dictionary,
             spokenPrefix: spokenFormattingEnabled ? (prefix.isEmpty ? "literal" : prefix) : nil,
-            corrections: voiceCorrections && selection == nil,
-            stripShortTrailingPeriod: appContext == .code && selection == nil,
+            corrections: voiceCorrections && !isEditingSelection,
+            stripShortTrailingPeriod: appContext == .code && !isEditingSelection,
             clipboard: dictionaryUsesClipboard ? NSPasteboard.general.string(forType: .string) : nil
         )
     }
@@ -42,61 +42,6 @@ extension AppState {
 
     func rememberApplicationBeforePopover() {
         previousApplication = TextInjector.frontmostExternalApplication
-    }
-
-    func loadAndWarmModel() {
-        guard isModelMissing else { return session.warmUp() }
-        downloadModel(into: URL(fileURLWithPath: modelPath)) { [weak self] in
-            self?.session.warmUp()
-        }
-    }
-
-    /// True when the model files are all present but the model failed to load, so they may be damaged.
-    var canRedownloadModel: Bool {
-        guard modelDownloadProgress == nil, case .error = session.modelStatus else { return false }
-        return !isModelMissing
-    }
-
-    /// Moves the current model folder aside, downloads a fresh copy, and loads it.
-    /// The old folder is deleted once the new one is in place.
-    func redownloadModel() {
-        guard modelDownloadProgress == nil, !modelPath.isEmpty,
-              dictationState != .listening, dictationState != .transcribing else { return }
-        let fm = FileManager.default
-        let directory = URL(fileURLWithPath: modelPath)
-        let aside = directory.appendingPathExtension("damaged")
-        try? fm.removeItem(at: aside)
-        if fm.fileExists(atPath: directory.path) {
-            do {
-                try fm.moveItem(at: directory, to: aside)
-            } catch {
-                modelDownloadError = "Couldn’t replace the model. \(error.localizedDescription)"
-                return
-            }
-        }
-        downloadModel(into: directory) { [weak self] in
-            try? FileManager.default.removeItem(at: aside)
-            self?.session.reloadModel()
-        }
-    }
-
-    private func downloadModel(into directory: URL, onSuccess: @escaping @MainActor () -> Void) {
-        guard modelDownloadProgress == nil else { return }
-        modelDownloadError = nil
-        modelDownloadProgress = 0
-        Task {
-            do {
-                try await ModelDownload.run(into: directory) { [weak self] progress in
-                    guard let self, (progress * 1000).rounded() != ((modelDownloadProgress ?? 0) * 1000).rounded() else { return }
-                    modelDownloadProgress = progress
-                }
-                modelDownloadProgress = nil
-                onSuccess()
-            } catch {
-                modelDownloadProgress = nil
-                modelDownloadError = "Model download failed. \(error.localizedDescription)"
-            }
-        }
     }
 
     func toggleRecording() {
@@ -122,12 +67,12 @@ extension AppState {
         }
         guard dictationState != .listening else { return false }
         cancelVoiceCalibration()
-        let editing = dictationState.isReview && selection != nil && destination == .transcript && !prompt
+        let editing = shownReview?.selection != nil && destination == .transcript && !prompt
         if promptActive && !editing { dismissPrompt() }
         finishLearning()
         feedbackTask?.cancel()
-        guard session.modelStatus == .ready || !isModelMissing else {
-            loadAndWarmModel()
+        guard model.isReady || !model.isMissing else {
+            model.load()
             return false
         }
         guard isMicrophoneAuthorized() else {
@@ -152,12 +97,9 @@ extension AppState {
                 started = try session.start(deviceID: refreshed, destination: destination, formatting: placeholder)
             }
             guard started else { return false }
-            let plannedDestination = (!editing && destination == .transcript)
-                ? destinationProvider(previousApplication)
-                : pasteDestination
+            let isDictation = !editing && destination == .transcript
+            let plannedDestination = isDictation ? destinationProvider(previousApplication) : review?.destination
             session.updateFormatting(makeTranscriptFormatting(targetBundle: plannedDestination?.application.bundleIdentifier))
-            handoffCommittedPrefix = ""
-            liveBufferNotice = false
             if pauseMediaWhileDictating { mediaController.pauseIfPlaying() }
             keyboard.recordingStarted(
                 spaceMuteEnabled: spaceMuteEnabled,
@@ -165,48 +107,27 @@ extension AppState {
                 returnSubmits: returnSubmits && activationMode == .toggle
             )
             if editing {
-                spokenEdit = nil
-                liveTyper = nil
-                activeTarget = nil
-                isTargetLocked = false
-                isTargetInBackground = false
-            } else if destination == .transcript {
+                review?.spokenEdit = nil
+            } else if isDictation {
                 lastDelivery = nil
-                pasteDestination = plannedDestination
-                liveTyper = pasteDestination.map { LiveTyper(pid: $0.application.processIdentifier, autoFocus: autoFocusField) }
-                var resolvedElement: AXUIElement?
-                if let destination = pasteDestination, destination.restoreFromDictate {
+            }
+            output = makeOutput(destination: plannedDestination, isDictation: isDictation, paused: prompt || editing)
+            if isDictation {
+                if let destination = plannedDestination, destination.restoreFromDictate {
                     onClosePopover?()
                     if !prompt, autoPaste, typeWhileSpeaking, NSRunningApplication.current.isActive {
                         NSApp.yieldActivation(to: destination.application)
                         destination.application.activate(from: .current)
                     }
-                } else if !prompt, autoPaste, autoFocusField {
-                    if case .focused(let element) = liveTyper?.prepareFocus() {
-                        resolvedElement = element
-                    }
                 }
-                activeTarget = pasteDestination.map {
-                    DictationTarget.from(application: $0.application, element: resolvedElement)
-                }
-                isTargetLocked = lockTargetByDefault && activeTarget != nil
-                isTargetInBackground = false
                 if enableFocusTracking {
                     focusTracker.start(initialPID: activeTarget?.pid, initialElement: activeTarget?.element) { [weak self] event in
                         self?.handleFocusChange(event)
                     }
                 }
-            } else {
-                activeTarget = nil
-                isTargetLocked = false
-                isTargetInBackground = false
             }
-            promptRecording = prompt || editing
             syncLivePreviewState()
-            if promptRecording {
-                liveTyper = nil
-                prepareEnhancer()
-            }
+            if promptRecording { prepareEnhancer() }
             dictationState = .listening
             playCue(start: true)
             return true
@@ -253,26 +174,11 @@ extension AppState {
             return
         }
         guard dictationState == .listening else { return }
-        promptRecording = false
-        syncLivePreviewState()
         focusTracker.stop()
-        handoffTask?.cancel()
-        handoffTask = nil
-        handoffInProgress = false
-        handoffCommittedPrefix = ""
+        output.cancel()
+        discardRecording()
         session.cancel()
-        let typer = liveTyper
-        liveTyper = nil
-        if let typer, !typer.typed.isEmpty, !typer.revertInBackgroundIfNative() {
-            Task { _ = await typer.revertAsync(allowAppSwitch: false) }
-        }
-        activeTarget = nil
-        isTargetLocked = false
-        isTargetInBackground = false
-        liveBufferNotice = false
-        selection = nil
-        spokenEdit = nil
-        pasteDestination = nil
+        review = nil
         dictationState = .idle
     }
 
@@ -284,31 +190,16 @@ extension AppState {
         }
         guard dictationState == .listening else { return }
         focusTracker.stop()
-        let pendingHandoff = handoffTask
-        handoffTask = nil
-        let targetSnapshot = activeTarget
-        let lockedSnapshot = isTargetLocked
-        let destination = pasteDestination.map { base in
-            TextInjector.Destination(
-                application: base.application,
-                restoreFromDictate: base.restoreFromDictate,
-                returnToTarget: lockedSnapshot || (targetSnapshot?.hasField == true),
-                preferredElement: targetSnapshot?.element ?? base.preferredElement
-            )
-        }
+        output.stop()
+        let destination = output.destination
         let enhance = promptRecording
-        let previewText = session.previewCandidate.isEmpty ? session.liveTranscript : session.previewCandidate
-        pasteDestination = nil
-        activeTarget = nil
-        isTargetLocked = false
-        isTargetInBackground = false
-        liveBufferNotice = false
+        let previewText = dictionaryVoiceTarget != nil ? ""
+            : session.previewCandidate.isEmpty ? session.liveTranscript : session.previewCandidate
         dictationState = .transcribing
         keyboard.transcriptionStarted()
-        // Close the mic now, even if a live-typing handoff is still finishing.
+        // Close the mic now, not when the task below gets to run.
         session.stopCapture()
         finishTask = Task {
-            await pendingHandoff?.value
             let result: DictationSession.Outcome?
             do {
                 result = try await session.finish()
@@ -321,19 +212,20 @@ extension AppState {
                 endFinishing()
                 abandonRecordingState()
                 setError(DictationSession.Failure.modelLoadTimedOut.localizedDescription)
-                transcribeHeldRecordingWhenReady()
+                retryHeldRecording()
                 startQueuedRecordingIfNeeded()
                 return
             } catch {
                 endFinishing()
                 abandonRecordingState()
-                setError(error.localizedDescription)
+                saveHeardText(previewText)
+                setError(Self.keptRecordingMessage(error))
                 startQueuedRecordingIfNeeded()
                 return
             }
             endFinishing()
-            promptRecording = false
-            syncLivePreviewState()
+            let finished = output
+            discardRecording()
             switch result {
             case .dictionaryAlias(let id, let alias):
                 if let index = dictionary.firstIndex(where: { $0.id == id }) {
@@ -341,35 +233,27 @@ extension AppState {
                 }
                 dictationState = .idle
             case .transcript(let entry):
-                if enhance, let selection {
-                    liveTyper = nil
-                    spokenEdit = entry.text
-                    pasteDestination = destination
-                    enhancePrompt(selection.entry)
+                if enhance, var edit = review, let selection = edit.selection {
+                    edit.spokenEdit = entry.text
+                    edit.destination = destination
+                    edit.entry = selection.entry
+                    self.enhance(edit)
                 } else if enhance {
-                    liveTyper = nil
                     appendHistory(entry)
-                    pasteDestination = destination
-                    enhancePrompt(entry)
+                    self.enhance(PromptReview(origin: .prompt, destination: destination, entry: entry))
                 } else if copyOnly {
-                    liveTyper = nil
                     appendHistory(entry)
                     copyHandler(entry.text)
                     lastDelivery = .copied
                     showFeedback(.completed(entry, pasted: false), for: 2.2)
                 } else {
                     appendHistory(entry)
-                    await deliver(entry, destination: destination, submit: submit)
+                    await deliver(entry, through: finished, submit: submit)
                 }
             case nil:
-                let typer = liveTyper
-                liveTyper = nil
-                if let typer, !typer.typed.isEmpty {
-                    _ = await typer.revertAsync(allowAppSwitch: false)
-                }
-                if let selection {
-                    pasteDestination = destination
-                    showDraft(selection.entry)
+                await finished.revert()
+                if let selection = review?.selection {
+                    show(PromptReview(origin: .selection(selection), destination: destination, entry: selection.entry))
                 } else {
                     dictationState = .idle
                 }
@@ -385,34 +269,58 @@ extension AppState {
     }
 
     private func abandonRecordingState() {
-        selection = nil
-        spokenEdit = nil
-        promptRecording = false
+        review = nil
+        discardRecording()
+    }
+
+    private func discardRecording() {
+        output = LiveOutput()
         syncLivePreviewState()
-        liveTyper = nil
     }
 
     /// Escape during transcription: keep whatever the live preview had (already-typed text stays put)
     /// on the clipboard and in History rather than losing it.
     private func keepCancelledTranscription(_ previewText: String) {
         abandonRecordingState()
-        let text = previewText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else {
+        guard let entry = saveHeardText(previewText) else {
             dictationState = .idle
             return
         }
-        let entry = TranscriptionEntry(text: text, audioDuration: 0, inferenceDuration: 0)
-        appendHistory(entry)
-        copyHandler(text)
         lastDelivery = .copied
         showFeedback(.completed(entry, pasted: false), for: 2.2)
     }
 
-    /// After a warm-up timeout the session keeps the audio; transcribe it once the model is ready
-    /// and leave the text on the clipboard and in History.
-    private func transcribeHeldRecordingWhenReady() {
+    @discardableResult
+    private func saveHeardText(_ previewText: String) -> TranscriptionEntry? {
+        let text = previewText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return nil }
+        let entry = TranscriptionEntry(text: text, audioDuration: 0, inferenceDuration: 0)
+        appendHistory(entry)
+        copyHandler(text)
+        return entry
+    }
+
+    private static func keptRecordingMessage(_ error: any Error) -> String {
+        "\(error.localizedDescription) Your recording was kept. Retry it from the menu bar."
+    }
+
+    var canRetryRecording: Bool {
+        session.hasHeldRecording && dictationState != .listening && dictationState != .transcribing && !promptActive
+    }
+
+    /// The session keeps the audio of a recording it couldn't transcribe; transcribe it once the model
+    /// is ready and leave the text on the clipboard and in History.
+    func retryHeldRecording() {
         Task {
-            guard let outcome = try? await session.finishHeldRecording() else { return }
+            let outcome: DictationSession.Outcome?
+            do {
+                outcome = try await session.finishHeldRecording()
+            } catch {
+                guard dictationState != .listening, dictationState != .transcribing, !promptActive else { return }
+                setError(Self.keptRecordingMessage(error))
+                return
+            }
+            guard let outcome else { return }
             switch outcome {
             case .dictionaryAlias(let id, let alias):
                 if let index = dictionary.firstIndex(where: { $0.id == id }) {

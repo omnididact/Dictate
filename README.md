@@ -37,7 +37,7 @@ The setup window then asks for microphone and Accessibility access and downloads
 - Formatting follows the front app, with different rules for code editors, chat apps, email, and AI assistants.
 - Turn a spoken draft into a cleaner prompt with Codex or Claude Code, compare it with the original, and insert the one you want.
 - Select text and edit it by voice.
-- History keeps your past dictations.
+- History keeps your last 500 dictations.
 - Dictate can pause music and video while you talk.
 
 ## See it

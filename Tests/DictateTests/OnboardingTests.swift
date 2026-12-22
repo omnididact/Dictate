@@ -140,8 +140,8 @@ struct OnboardingTests {
         let downloading = OnboardingChecks(seenWelcome: true, microphone: .authorized, accessibility: true)
 
         func shot(_ name: String, _ checks: OnboardingChecks, at step: OnboardingStep? = nil, progress: Double? = nil, error: String? = nil, configure: (OnboardingModel) -> Void = { _ in }) throws {
-            appState.modelDownloadProgress = progress
-            appState.modelDownloadError = error
+            appState.model.downloadProgress = progress
+            appState.model.downloadError = error
             let model = OnboardingModel(appState: appState, checks: checks)
             if let step { model.flow.select(step) }
             configure(model)

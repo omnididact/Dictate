@@ -1,6 +1,8 @@
 import AppKit
 
 extension AppState {
+    static let historyLimit = 500
+
     nonisolated static var historyFileURL: URL { HistoryStore.defaultFileURL }
 
     func copyLatest() {
@@ -21,7 +23,7 @@ extension AppState {
     }
 
     func deleteEntry(_ entry: TranscriptionEntry) {
-        if case .promptReview(let review) = dictationState, review.entry.id == entry.id {
+        if shownReview?.entry.id == entry.id {
             dismissPrompt()
         }
         history.removeAll { $0.id == entry.id }
@@ -59,8 +61,8 @@ extension AppState {
 
     func appendHistory(_ entry: TranscriptionEntry) {
         history.insert(entry, at: 0)
-        if history.count > 40 {
-            history = Array(history.prefix(40))
+        if history.count > Self.historyLimit {
+            history = Array(history.prefix(Self.historyLimit))
         }
         saveHistory()
     }

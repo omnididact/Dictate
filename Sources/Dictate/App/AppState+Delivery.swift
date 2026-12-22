@@ -59,68 +59,27 @@ extension AppState {
         dictionary.append(rule)
     }
 
-    func deliver(_ entry: TranscriptionEntry, destination: TextInjector.Destination?,
+    func deliver(_ entry: TranscriptionEntry, through output: LiveOutput,
                  selection: TextSelectionSnapshot? = nil, submit: Bool = false) async {
-        let typer = liveTyper
-        liveTyper = nil
-        liveTyperHealth = nil
-        pendingFocusEvent = nil
-        let deliveryText = liveSegment(of: entry.text)
-        handoffCommittedPrefix = ""
-        let shouldReturnToTarget = destination?.returnToTarget ?? false
-        if autoPaste, let typer {
-            await typer.ensureFocusBeforeFinalUpdate(activateApp: shouldReturnToTarget)
-        }
-        let delivery: TextInjector.Delivery
-        let allowFinalShrink = session.lastFinishAppliedVoiceCorrection || session.lastFinishRefinedSingleWord
-        if practiceDictationActive {
-            // Setup's practice step shows the text itself; don't overwrite the user's clipboard.
-            delivery = .copied
-        } else if deliveryText.isEmpty, typer != nil, !allowFinalShrink {
-            delivery = .pasted
-        } else if autoPaste, let typer,
-                  await typer.updateAsync(
-                      to: deliveryText,
-                      maxBackspaces: typer.finalBackspaceLimit(for: deliveryText, allowShrink: allowFinalShrink),
-                      allowShrink: allowFinalShrink
-                  ) {
-            delivery = .pasted
+        let result = await output.deliver(
+            entry.text,
+            allowShrink: session.lastFinishAppliedVoiceCorrection || session.lastFinishRefinedSingleWord,
+            selection: selection,
+            practice: practiceDictationActive
+        )
+        if let typer = result.typer {
             setUndoable(typer)
             if learnCorrections, let anchor = typer.editAnchor() { learning = (typer, anchor) }
-        } else if autoPaste, let typer, typer.abandoned || !typer.typed.isEmpty {
-            delivery = await deliverUntypedRemainder(of: deliveryText, after: typer, destination: destination)
-        } else if autoPaste, let typer, typer.refusedSecureField {
-            // A password field still has focus: never paste dictation into it.
-            copyHandler(deliveryText)
-            delivery = .copied
-        } else {
-            delivery = await deliverHandler(deliveryText, autoPaste, destination, selection, autoFocusField)
         }
         isAccessibilityGranted = TextInjector.isAccessibilityGranted
         hasAutoPastePermission = TextInjector.canAutoPaste
-        lastDelivery = delivery
-        let pasted = (delivery == .pasted)
-        if submit, pasted, let pid = typer?.pid ?? destination?.application.processIdentifier {
+        lastDelivery = result.delivery
+        let pasted = (result.delivery == .pasted)
+        if submit, pasted, let pid = result.pid {
             await TextInjector.pressReturn(in: pid)
         }
         let duration = autoPaste && !pasted ? 2.2 : 0.48
         showFeedback(.completed(entry, pasted: pasted), for: duration)
-    }
-
-    /// Live typing got part of the text in but couldn't finish: paste only what it didn't type,
-    /// so nothing is duplicated, and copy that part if pasting isn't possible.
-    private func deliverUntypedRemainder(of text: String, after typer: LiveTyper,
-                                         destination: TextInjector.Destination?) async -> TextInjector.Delivery {
-        let remainder = typer.untypedRemainder(of: text)
-        guard !remainder.isEmpty else { return .pasted }
-        let result = await deliverHandler(remainder, true, destination, nil, false)
-        switch result {
-        case .pasted, .needsAccessibility:
-            return result
-        default:
-            copyHandler(remainder)
-            return typer.typed.isEmpty ? result : .liveTypingStopped
-        }
     }
 
     func dismissError() {
@@ -131,6 +90,8 @@ extension AppState {
     }
 
     func pasteEntry(_ entry: TranscriptionEntry, enhanced: Bool = false) {
+        // A paste mid-recording would leave the mic with no way to stop it.
+        guard ![.microphonePermission, .listening, .transcribing].contains(dictationState) else { return }
         let text = enhanced ? (entry.enhanced?.text ?? entry.text) : entry.text
         let output = TranscriptionEntry(
             id: entry.id,
@@ -139,9 +100,9 @@ extension AppState {
             audioDuration: entry.audioDuration,
             inferenceDuration: entry.inferenceDuration
         )
+        dismissPrompt()
         let destination = destinationProvider(previousApplication)
         onClosePopover?()
-        liveTyper = nil
         // The pill's Undo would otherwise revert an earlier dictation, not this paste.
         setUndoable(nil)
         Task {

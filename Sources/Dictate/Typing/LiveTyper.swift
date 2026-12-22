@@ -5,6 +5,7 @@ import ApplicationServices
 final class LiveTyper {
     let pid: pid_t
     let autoFocus: Bool
+    private let access: any FieldAccess
     private(set) var typed = ""
     /// The part of the dictated text (before spacing and casing adjustments) that `typed` covers.
     private(set) var typedSource = ""
@@ -53,23 +54,23 @@ final class LiveTyper {
         abandoned || keystrokesUnavailable || appendStalled || consecutiveRefusals >= 2
     }
 
-    init(pid: pid_t, autoFocus: Bool = true, preferredElement: AXUIElement? = nil) {
+    init(pid: pid_t, autoFocus: Bool = true, preferredElement: AXUIElement? = nil, access: (any FieldAccess)? = nil) {
+        let access = access ?? MacFieldAccess(pid: pid)
+        self.access = access
         self.pid = pid
         self.autoFocus = autoFocus
         self.preferredElement = preferredElement
-        let bundleIdentifier = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
-        flattensNewlines = InputFieldResolver.isDirectKeyboardApp(bundleIdentifier: bundleIdentifier)
-        InputFieldResolver.enableAccessibility(for: pid, bundleIdentifier: bundleIdentifier)
+        flattensNewlines = InputFieldResolver.isDirectKeyboardApp(bundleIdentifier: access.bundleIdentifier)
     }
 
     @discardableResult
     func prepareFocus() -> InputFieldFocusResult {
-        guard !attached, TextInjector.canAutoPaste, isFrontmost else { return .none }
-        if let preferredElement, InputFieldResolver.isElementFocused(preferredElement, in: pid) {
+        guard !attached, access.canAutoPaste, isFrontmost else { return .none }
+        if let preferredElement, access.isFocused(preferredElement) {
             return .alreadyFocused
         }
         guard autoFocus else { return .none }
-        return InputFieldResolver.resolveAndFocus(in: pid)
+        return access.resolveAndFocus()
     }
 
     func flush() async {
@@ -82,11 +83,10 @@ final class LiveTyper {
 
     func ensureFocusBeforeFinalUpdate(activateApp: Bool = false) async {
         await flush()
-        guard !abandoned, TextInjector.canAutoPaste else { return }
+        guard !abandoned, access.canAutoPaste else { return }
 
         if !isFrontmost {
-            guard activateApp, let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return }
-            guard await TextInjector.activateApplication(app) else { return }
+            guard activateApp, await access.activate() else { return }
             try? await Task.sleep(for: .milliseconds(35))
         }
 
@@ -95,20 +95,20 @@ final class LiveTyper {
         // If focusing the original element fails (it re-rendered), the final update follows
         // focus to another text input in the same window rather than giving up.
         if attached {
-            if let initialFocus, field == nil, !InputFieldResolver.isElementFocused(initialFocus, in: pid) {
-                _ = await InputFieldResolver.focusAndVerify(initialFocus, in: pid)
+            if let initialFocus, field == nil, !access.isFocused(initialFocus) {
+                _ = await access.focusAndVerify(initialFocus)
             }
             return
         }
 
         if let preferredElement {
-            _ = await InputFieldResolver.focusAndVerify(preferredElement, in: pid)
+            _ = await access.focusAndVerify(preferredElement)
             return
         }
 
         guard autoFocus else { return }
-        if case .focused(let element) = InputFieldResolver.resolveAndFocus(in: pid) {
-            _ = await InputFieldResolver.verifyFocusSettled(element, in: pid)
+        if case .focused(let element) = access.resolveAndFocus() {
+            _ = await access.verifyFocusSettled(element)
         }
     }
 
@@ -132,20 +132,17 @@ final class LiveTyper {
         await flush()
         guard !typed.isEmpty else { return true }
         if revertInBackgroundIfNative() { return true }
-        guard TextInjector.canAutoPaste else { return false }
+        guard access.canAutoPaste else { return false }
 
         if !isFrontmost {
-            guard allowAppSwitch,
-                  InputFieldResolver.hasOnScreenWindow(pid: pid),
-                  let app = NSRunningApplication(processIdentifier: pid),
-                  await TextInjector.activateApplication(app) else {
+            guard allowAppSwitch, access.hasOnScreenWindow, await access.activate() else {
                 return false
             }
             try? await Task.sleep(for: .milliseconds(35))
         }
         guard isFrontmost else { return false }
-        if let initialFocus, !InputFieldResolver.isElementFocused(initialFocus, in: pid) {
-            guard await InputFieldResolver.focusAndVerify(initialFocus, in: pid) else { return false }
+        if let initialFocus, !access.isFocused(initialFocus) {
+            guard await access.focusAndVerify(initialFocus) else { return false }
         }
         switch checkTypedBeforeCaret() {
         case .verified:
@@ -155,7 +152,7 @@ final class LiveTyper {
         default:
             return false
         }
-        let outcome = await TextInjector.retypeAsync(from: typed, to: originalSelection, in: pid, allowShrink: true)
+        let outcome = await TextInjector.retypeAsync(from: typed, to: originalSelection, in: access, allowShrink: true)
         typed = outcome.resultingText
         typedTarget = typed
         typedSource = ""
@@ -165,13 +162,13 @@ final class LiveTyper {
     private enum CaretCheck { case verified, mismatch, unknown }
 
     private func checkTypedBeforeCaret() -> CaretCheck {
-        guard let element = Self.focusedElement(in: pid) else { return .unknown }
-        if InputFieldResolver.isSecureElement(element) { return .mismatch }
-        guard let caret = Self.selectedRange(of: element) else { return .unknown }
+        guard case .element(let element) = access.focusedElement() else { return .unknown }
+        if access.isSecure(element) { return .mismatch }
+        guard let caret = access.selectedRange(of: element) else { return .unknown }
         guard caret.length == 0 else { return .mismatch }
         let length = (typed as NSString).length
         guard caret.location >= length else { return .mismatch }
-        guard let before = Self.string(in: element, range: CFRange(location: caret.location - length, length: length)) else {
+        guard let before = access.string(in: element, range: CFRange(location: caret.location - length, length: length)) else {
             return .unknown
         }
         return LiveTypingText.sameTypedText(before, typed) ? .verified : .mismatch
@@ -241,14 +238,14 @@ final class LiveTyper {
         guard isFrontmost else { return false }
 
         var resolvedElement: AXUIElement?
-        if let preferredElement, InputFieldResolver.isElementFocused(preferredElement, in: pid) {
+        if let preferredElement, access.isFocused(preferredElement) {
             resolvedElement = preferredElement
-        } else if autoFocus, case .focused(let element) = InputFieldResolver.resolveAndFocus(in: pid) {
+        } else if autoFocus, case .focused(let element) = access.resolveAndFocus() {
             resolvedElement = element
         }
 
         var focusedNow: AXUIElement?
-        switch InputFieldResolver.queryFocusedElement(in: pid) {
+        switch access.focusedElement() {
         case .element(let element):
             focusedNow = element
         case .unknown:
@@ -260,24 +257,24 @@ final class LiveTyper {
         }
 
         let candidate = focusedNow ?? resolvedElement
-        if let candidate, InputFieldResolver.isSecureElement(candidate) {
+        if let candidate, access.isSecure(candidate) {
             refusedSecureField = true
             return false
         }
         refusedSecureField = false
         attached = true
         initialFocus = candidate
-        anchorWindow = candidate.flatMap(InputFieldResolver.window(of:))
+        anchorWindow = candidate.flatMap(access.window(of:))
         if let initialFocus {
-            InputFieldResolver.rememberFocusedElement(initialFocus, in: pid)
+            access.remember(initialFocus)
         }
-        field = initialFocus.flatMap(Self.editableField)
+        field = initialFocus.flatMap(access.editableField)
         if let field {
-            range = Self.selectedRange(of: field) ?? range
-            if let before = Self.value(of: field), range.location >= 0, range.length >= 0,
+            range = access.selectedRange(of: field) ?? range
+            if let before = access.value(of: field), range.location >= 0, range.length >= 0,
                range.location + range.length <= before.length {
                 fieldLength = before.length
-                rangeReadsVerified = Self.characterCount(of: field) == before.length
+                rangeReadsVerified = access.characterCount(of: field) == before.length
                 if range.length > 0 {
                     originalSelection = before.substring(with: NSRange(location: range.location, length: range.length))
                 } else if range.location > 0 {
@@ -285,14 +282,14 @@ final class LiveTyper {
                     precedingChars = before.substring(with: NSRange(location: start, length: range.location - start))
                 }
             }
-        } else if let initialFocus, let caret = Self.selectedRange(of: initialFocus), caret.location >= 0, caret.length >= 0 {
+        } else if let initialFocus, let caret = access.selectedRange(of: initialFocus), caret.location >= 0, caret.length >= 0 {
             // Web and Electron fields take keystrokes, but their text can often still be read
             // for spacing and casing ("Thanks" + "see you" → "Thanks. See you" stays right).
             if caret.length > 0 {
-                originalSelection = Self.string(in: initialFocus, range: caret) ?? ""
+                originalSelection = access.string(in: initialFocus, range: caret) ?? ""
             } else if caret.location > 0 {
                 let start = max(0, caret.location - 2)
-                precedingChars = Self.string(
+                precedingChars = access.string(
                     in: initialFocus, range: CFRange(location: start, length: caret.location - start)
                 ) ?? ""
             }
@@ -322,7 +319,7 @@ final class LiveTyper {
         let outcome = await TextInjector.retypeAsync(
             from: typed,
             to: targetText,
-            in: pid,
+            in: access,
             maxBackspaces: maxBackspaces,
             allowShrink: allowShrink
         )
@@ -357,7 +354,7 @@ final class LiveTyper {
 
     private func finishWithoutKeys(_ text: String) -> Bool? {
         guard !abandoned else { return false }
-        guard TextInjector.canAutoPaste else { return give(up: !typed.isEmpty) }
+        guard access.canAutoPaste else { return give(up: !typed.isEmpty) }
 
         if attached, let field, !isFrontmost {
             return writeField(field, source: normalizedSource(text), target: target(for: text)) ?? false
@@ -380,7 +377,7 @@ final class LiveTyper {
             consecutiveRefusals += 1
             return false
         }
-        guard TextInjector.unicodeKeystrokesAvailable else {
+        guard access.unicodeKeystrokesAvailable else {
             keystrokesUnavailable = true
             return false
         }
@@ -463,7 +460,7 @@ final class LiveTyper {
     /// quotes, autocorrected case, a dropped line break), adopt the field's version instead of stopping.
     private func resyncFromField(_ field: AXUIElement, attempted: String) -> Resync {
         rangeReadsVerified = false
-        guard range.location >= 0, let known = fieldLength, let value = Self.value(of: field) else { return .lost }
+        guard range.location >= 0, let known = fieldLength, let value = access.value(of: field) else { return .lost }
         let length = range.length + value.length - known
         guard length > 0, range.location + length <= value.length else { return .lost }
         let actual = value.substring(with: NSRange(location: range.location, length: length))
@@ -493,39 +490,39 @@ final class LiveTyper {
     /// Keystrokes go to whatever has focus, so they only follow the original field, or another
     /// editable text input in the same window (web and Electron apps re-create the element as you type).
     private func focusAllowsKeystrokes() -> Bool {
-        switch InputFieldResolver.queryFocusedElement(in: pid) {
+        switch access.focusedElement() {
         case .element(let current):
             if let initialFocus, CFEqual(current, initialFocus) {
                 refusedSecureField = false
                 return true
             }
-            if InputFieldResolver.isSecureElement(current) {
+            if access.isSecure(current) {
                 refusedSecureField = true
                 return false
             }
             refusedSecureField = false
             guard let initialFocus else { return true }
-            if CFEqual(current, initialFocus) || InputFieldResolver.isSameLogicalField(current, initialFocus) {
+            if CFEqual(current, initialFocus) || access.isSameField(current, initialFocus) {
                 self.initialFocus = current
                 return true
             }
-            guard InputFieldResolver.canTypeInto(current), isInAnchorWindow(current) else { return false }
+            guard access.canTypeInto(current), isInAnchorWindow(current) else { return false }
             self.initialFocus = current
             reanchored = true
             return true
         case .nothing, .unknown:
             guard let initialFocus else { return true }
-            return InputFieldResolver.isElementFocused(initialFocus, in: pid)
+            return access.isFocused(initialFocus)
         }
     }
 
     private func isInAnchorWindow(_ element: AXUIElement) -> Bool {
         guard let anchorWindow else { return true }
-        guard let window = InputFieldResolver.window(of: element) else { return false }
+        guard let window = access.window(of: element) else { return false }
         return CFEqual(window, anchorWindow)
     }
 
-    private var isFrontmost: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
+    private var isFrontmost: Bool { access.isFrontmost }
 
     private func give(up: Bool) -> Bool {
         if up { abandoned = true }
@@ -540,20 +537,28 @@ final class LiveTyper {
             guard NSMaxRange(slice) <= fullValue.length else { return nil }
             return fullValue.substring(with: slice)
         }
-        return Self.string(in: field, range: CFRange(location: slice.location, length: slice.length))
+        return access.string(in: field, range: CFRange(location: slice.location, length: slice.length))
+    }
+
+    private func replace(in field: AXUIElement, with text: String) -> Replacement {
+        let result = write(text, over: field)
+        // A refused write can leave part of our text selected, and a keystroke Delete would take
+        // all of it at once. With nothing typed yet, the selection is the user's and typing replaces it.
+        if result == .unchanged, !typed.isEmpty { placeCaretAfterTypedText(in: field) }
+        return result
     }
 
     /// Replaces our range in the field and checks it took. When the field reports its length
     /// reliably, only the affected range is read back instead of the whole value.
-    private func replace(in field: AXUIElement, with text: String) -> Replacement {
+    private func write(_ text: String, over field: AXUIElement) -> Replacement {
         guard range.location >= 0, range.length >= 0 else { return .conflict }
         let ours = NSRange(location: range.location, length: range.length)
         var fullBefore: NSString?
         let beforeLength: Int
-        if rangeReadsVerified, let count = Self.characterCount(of: field) {
+        if rangeReadsVerified, let count = access.characterCount(of: field) {
             beforeLength = count
         } else {
-            guard let before = Self.value(of: field) else { return .conflict }
+            guard let before = access.value(of: field) else { return .conflict }
             fullBefore = before
             beforeLength = before.length
         }
@@ -562,23 +567,20 @@ final class LiveTyper {
         if !typed.isEmpty, current != typed { return .conflict }
 
         let edit = TextInjector.fieldEdit(from: typed, to: text, selection: range)
-        var target = edit.range
-        let selection = Self.selectedRange(of: field)
+        let target = edit.range
+        let selection = access.selectedRange(of: field)
         if selection?.location != target.location || selection?.length != target.length {
-            guard let value = AXValueCreate(.cfRange, &target),
-                  AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value) == .success
-            else { return .unchanged }
+            guard access.select(target, in: field) else { return .unchanged }
         }
-        guard AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString, edit.insertion as CFString) == .success
-        else { return .unchanged }
+        guard access.replaceSelection(with: edit.insertion, in: field) else { return .unchanged }
 
         let inserted = NSRange(location: range.location, length: (text as NSString).length)
         var fullAfter: NSString?
         let afterLength: Int
-        if fullBefore == nil, let count = Self.characterCount(of: field) {
+        if fullBefore == nil, let count = access.characterCount(of: field) {
             afterLength = count
         } else {
-            guard let after = Self.value(of: field) else { return .conflict }
+            guard let after = access.value(of: field) else { return .conflict }
             fullAfter = after
             afterLength = after.length
         }
@@ -601,69 +603,8 @@ final class LiveTyper {
     /// or where a kept suffix begins, so after a final "." it would sit one character back.
     private func placeCaretAfterTypedText(in field: AXUIElement) {
         let end = range.location + range.length
-        if let caret = Self.selectedRange(of: field), caret.location == end, caret.length == 0 { return }
-        var caret = CFRange(location: end, length: 0)
-        if let value = AXValueCreate(.cfRange, &caret) {
-            _ = AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, value)
-        }
-    }
-
-    static func focusedElement(in pid: pid_t) -> AXUIElement? {
-        var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute as CFString,
-                                            &focused) == .success,
-              let focused, CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
-        return (focused as! AXUIElement)
-    }
-
-    static func editableField(_ element: AXUIElement) -> AXUIElement? {
-        var names: CFArray?
-        AXUIElementCopyAttributeNames(element, &names)
-        if let names = names as? [String], names.contains("AXDOMIdentifier") || names.contains("AXDOMClassList") {
-            return nil
-        }
-        var settable: DarwinBoolean = false
-        guard AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success,
-              settable.boolValue, value(of: element) != nil, selectedRange(of: element) != nil else { return nil }
-        return element
-    }
-
-    private static func value(of element: AXUIElement) -> NSString? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success else { return nil }
-        return value as? NSString
-    }
-
-    private static func characterCount(of element: AXUIElement) -> Int? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &value) == .success
-        else { return nil }
-        return (value as? NSNumber)?.intValue
-    }
-
-    /// The text in `range`, read with AXStringForRange where supported, else cut from the full value.
-    static func string(in element: AXUIElement, range: CFRange) -> String? {
-        guard range.location >= 0, range.length >= 0 else { return nil }
-        if range.length == 0 { return "" }
-        var cfRange = range
-        if let rangeValue = AXValueCreate(.cfRange, &cfRange) {
-            var result: CFTypeRef?
-            if AXUIElementCopyParameterizedAttributeValue(
-                element, kAXStringForRangeParameterizedAttribute as CFString, rangeValue, &result
-            ) == .success, let string = result as? String, (string as NSString).length == range.length {
-                return string
-            }
-        }
-        guard let full = value(of: element), range.location + range.length <= full.length else { return nil }
-        return full.substring(with: NSRange(location: range.location, length: range.length))
-    }
-
-    static func selectedRange(of element: AXUIElement) -> CFRange? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
-              let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
-        var range = CFRange()
-        return AXValueGetValue(value as! AXValue, .cfRange, &range) ? range : nil
+        if let caret = access.selectedRange(of: field), caret.location == end, caret.length == 0 { return }
+        _ = access.select(CFRange(location: end, length: 0), in: field)
     }
 }
 
@@ -675,7 +616,7 @@ extension LiveTyper {
     }
 
     func editAnchor() -> EditAnchor? {
-        guard !typed.isEmpty, range.location >= 0, range.length >= 0, let field, let text = Self.value(of: field),
+        guard !typed.isEmpty, range.location >= 0, range.length >= 0, let field, let text = access.value(of: field),
               range.location + range.length <= text.length,
               text.substring(with: NSRange(location: range.location, length: range.length)) == typed else { return nil }
         return .init(prefix: text.substring(to: range.location).hashValue,
@@ -683,7 +624,7 @@ extension LiveTyper {
     }
 
     func correction(since anchor: EditAnchor) -> String? {
-        guard !abandoned, range.location >= 0, range.length >= 0, let field, let text = Self.value(of: field) else { return nil }
+        guard !abandoned, range.location >= 0, range.length >= 0, let field, let text = access.value(of: field) else { return nil }
         let size = range.length + text.length - anchor.length
         guard size > 0, range.location + size <= text.length,
               text.substring(to: range.location).hashValue == anchor.prefix,

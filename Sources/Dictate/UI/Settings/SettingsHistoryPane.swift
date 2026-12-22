@@ -42,6 +42,10 @@ extension SettingsWindowView {
                 }
             }
 
+            Text("Dictate keeps your last \(AppState.historyLimit) dictations. Copy anything older you want to save.")
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.62))
+
             if appState.history.isEmpty {
                 SettingsGroup {
                     SettingsRow(showDivider: false) {
