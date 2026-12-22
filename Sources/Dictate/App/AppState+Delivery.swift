@@ -100,6 +100,7 @@ extension AppState {
             audioDuration: entry.audioDuration,
             inferenceDuration: entry.inferenceDuration
         )
+        dismissPrompt()
         let destination = destinationProvider(previousApplication)
         onClosePopover?()
         // The pill's Undo would otherwise revert an earlier dictation, not this paste.
