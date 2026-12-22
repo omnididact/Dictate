@@ -79,6 +79,7 @@ final class AppState {
     let promptEnhancerOverride: (@Sendable (PromptProvider, PromptStyle, EnhancementContext, String, String?) async throws -> String)?
     let copyHandler: (String) -> Void
     let destinationProvider: @MainActor (NSRunningApplication?) -> TextInjector.Destination?
+    let selectionProvider: @MainActor (NSRunningApplication) -> TextSelectionSnapshot?
     let deliverHandler: @MainActor (String, Bool, TextInjector.Destination?, TextSelectionSnapshot?, Bool) async -> TextInjector.Delivery
 
     var onCollapseTranscript: (() -> Void)?
@@ -295,6 +296,7 @@ final class AppState {
         promptEnhancerOverride: (@Sendable (PromptProvider, PromptStyle, EnhancementContext, String, String?) async throws -> String)? = nil,
         copyHandler: @escaping (String) -> Void = { TextInjector.copyToClipboard($0) },
         destinationProvider: @escaping @MainActor (NSRunningApplication?) -> TextInjector.Destination? = { TextInjector.destination(previousApplication: $0) },
+        selectionProvider: @escaping @MainActor (NSRunningApplication) -> TextSelectionSnapshot? = { AppState.editableSelection(in: $0) },
         deliverHandler: @escaping @MainActor (String, Bool, TextInjector.Destination?, TextSelectionSnapshot?, Bool) async -> TextInjector.Delivery = {
             await TextInjector.deliver($0, autoPaste: $1, destination: $2, selection: $3, autoFocus: $4)
         }
@@ -308,6 +310,7 @@ final class AppState {
         self.promptEnhancerOverride = promptEnhancerOverride
         self.copyHandler = copyHandler
         self.destinationProvider = destinationProvider
+        self.selectionProvider = selectionProvider
         self.deliverHandler = deliverHandler
         self.promptProvider = PromptProvider(rawValue: defaults.string(forKey: Keys.promptProvider) ?? "") ?? .codex
         self.promptStyle = PromptStyle(rawValue: defaults.string(forKey: Keys.promptStyle) ?? "") ?? .code
