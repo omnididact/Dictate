@@ -32,4 +32,6 @@ Dictate turns a microphone recording into text on the Mac.
 
 **Target routing (Lock & Follow)**. While recording, the floating pill shows which app and field your words are going to, along with a Lock / Follow toggle. In **Follow** mode, clicking a text box in another app (or another field in the same app) routes subsequent speech there non-destructively — leaving any sentences already cemented in the previous field intact. In **Locked** mode—or whenever you switch away without clicking a text box—Dictate buffers your words in the pill (and updates native text fields in the background) and returns to the pinned app when you stop.
 
+**Speech model**. The one owner of the voice model: whether its files are present, downloading, loaded or unloaded, and who is using it. It stays loaded while a recording is being captured or transcribed.
+
 **Live output**. The one owner, for a single recording, of where the words go and what has already landed: the target and its lock, the text typed so far, the move from one field to another and the final delivery. Each recording starts with a new one.

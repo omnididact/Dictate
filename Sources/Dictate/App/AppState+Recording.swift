@@ -44,61 +44,6 @@ extension AppState {
         previousApplication = TextInjector.frontmostExternalApplication
     }
 
-    func loadAndWarmModel() {
-        guard isModelMissing else { return session.warmUp() }
-        downloadModel(into: URL(fileURLWithPath: modelPath)) { [weak self] in
-            self?.session.warmUp()
-        }
-    }
-
-    /// True when the model files are all present but the model failed to load, so they may be damaged.
-    var canRedownloadModel: Bool {
-        guard modelDownloadProgress == nil, case .error = session.modelStatus else { return false }
-        return !isModelMissing
-    }
-
-    /// Moves the current model folder aside, downloads a fresh copy, and loads it.
-    /// The old folder is deleted once the new one is in place.
-    func redownloadModel() {
-        guard modelDownloadProgress == nil, !modelPath.isEmpty,
-              dictationState != .listening, dictationState != .transcribing else { return }
-        let fm = FileManager.default
-        let directory = URL(fileURLWithPath: modelPath)
-        let aside = directory.appendingPathExtension("damaged")
-        try? fm.removeItem(at: aside)
-        if fm.fileExists(atPath: directory.path) {
-            do {
-                try fm.moveItem(at: directory, to: aside)
-            } catch {
-                modelDownloadError = "Couldn’t replace the model. \(error.localizedDescription)"
-                return
-            }
-        }
-        downloadModel(into: directory) { [weak self] in
-            try? FileManager.default.removeItem(at: aside)
-            self?.session.reloadModel()
-        }
-    }
-
-    private func downloadModel(into directory: URL, onSuccess: @escaping @MainActor () -> Void) {
-        guard modelDownloadProgress == nil else { return }
-        modelDownloadError = nil
-        modelDownloadProgress = 0
-        Task {
-            do {
-                try await ModelDownload.run(into: directory) { [weak self] progress in
-                    guard let self, (progress * 1000).rounded() != ((modelDownloadProgress ?? 0) * 1000).rounded() else { return }
-                    modelDownloadProgress = progress
-                }
-                modelDownloadProgress = nil
-                onSuccess()
-            } catch {
-                modelDownloadProgress = nil
-                modelDownloadError = "Model download failed. \(error.localizedDescription)"
-            }
-        }
-    }
-
     func toggleRecording() {
         if dictationState == .listening {
             stopAndTranscribe()
@@ -126,8 +71,8 @@ extension AppState {
         if promptActive && !editing { dismissPrompt() }
         finishLearning()
         feedbackTask?.cancel()
-        guard session.modelStatus == .ready || !isModelMissing else {
-            loadAndWarmModel()
+        guard model.isReady || !model.isMissing else {
+            model.load()
             return false
         }
         guard isMicrophoneAuthorized() else {

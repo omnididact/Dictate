@@ -67,7 +67,7 @@ private struct OnboardingRail: View {
         if checks.isDone(step) { return .done }
         switch step {
         case .microphone where checks.microphoneDenied: return .attention
-        case .model: return model.appState.modelDownloadError == nil ? .spinner : .attention
+        case .model: return model.appState.model.downloadError == nil ? .spinner : .attention
         default: return .none
         }
     }
@@ -364,7 +364,7 @@ private struct OnboardingPane: View {
                 }
             }
         case .model:
-            if appState.modelDownloadError != nil {
+            if appState.model.downloadError != nil {
                 Button("Retry") { model.retryDownload() }
                     .buttonStyle(OnboardingButtonStyle(primary: true))
             } else {

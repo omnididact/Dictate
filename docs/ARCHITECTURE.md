@@ -45,7 +45,7 @@ flowchart LR
 
 `Sources/Dictate/Prompt` sends a draft to the `codex` or `claude` command-line tool and shows the review window. `PromptWorker` keeps one tool process ready so the rewrite starts faster.
 
-`Sources/Dictate/Model` downloads the voice model from Hugging Face. `ModelManifest.swift` lists every file with its size and SHA-256 hash, and the download checks each file against it.
+`Sources/Dictate/Model` owns the voice model. `SpeechModel` downloads, loads, unloads and repairs it, and keeps it in memory while anything is using it. `ModelDownload` fetches it from Hugging Face. `ModelManifest.swift` lists every file with its size and SHA-256 hash, and the download checks each file against it.
 
 `Sources/Dictate/UI` has the floating pill, the menu bar popover, the Settings window, and the setup window.
 

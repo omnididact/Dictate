@@ -171,8 +171,8 @@ struct DictationContractTests {
             clock: clock
         )
         session.streamingCommitMode = .wordByWord
-        session.warmUp()
-        await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        await waitUntil { session.model.status == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: TranscriptFormatting(dictionary: [], spokenPrefix: nil)))
         await clock.waitForSleepers()
 
@@ -215,8 +215,8 @@ struct DictationContractTests {
             clock: clock
         )
         session.streamingCommitMode = .bySentence
-        session.warmUp()
-        await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        await waitUntil { session.model.status == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: TranscriptFormatting(dictionary: [], spokenPrefix: nil)))
         await clock.waitForSleepers()
         for tick in 0..<16 {
@@ -240,8 +240,8 @@ struct DictationContractTests {
             idleUnloadDelay: nil,
             clock: clock
         )
-        session.warmUp()
-        await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        await waitUntil { session.model.status == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: TranscriptFormatting(dictionary: [], spokenPrefix: nil)))
         await clock.waitForSleepers()
         audio.append(value: 0.2, count: 3_200)
@@ -257,8 +257,8 @@ struct DictationContractTests {
         let audio = StopReplayAudio()
         let session = DictationSession(audio: audio, transcriber: FlakyTranscriber(failures: 2), idleUnloadDelay: nil)
         session.livePreviewEnabled = false
-        session.warmUp()
-        await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        await waitUntil { session.model.status == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: TranscriptFormatting(dictionary: [], spokenPrefix: nil)))
         audio.append(value: 0.2, count: 16_000)
         await #expect(throws: ParakeetError.self) { _ = try await session.finish() }
@@ -290,8 +290,8 @@ struct DictationContractTests {
             clock: clock
         )
         session.streamingCommitMode = .bySentence
-        session.warmUp()
-        await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        await waitUntil { session.model.status == .ready }
         #expect(try session.start(deviceID: nil, destination: .transcript, formatting: TranscriptFormatting(dictionary: [], spokenPrefix: nil)))
         await clock.waitForSleepers()
         for _ in 0..<4 {
@@ -321,8 +321,8 @@ struct DictationContractTests {
                 clock: clock
             )
             session.streamingCommitMode = .wordByWord
-            session.warmUp()
-            await waitUntil { session.modelStatus == .ready }
+            session.model.warmUp()
+            await waitUntil { session.model.status == .ready }
             #expect(try session.start(deviceID: nil, destination: .transcript, formatting: TranscriptFormatting(dictionary: [], spokenPrefix: nil)))
             await clock.waitForSleepers()
             for _ in 0..<6 {
@@ -362,8 +362,8 @@ struct DictationContractTests {
                 clock: clock
             )
             session.streamingCommitMode = .wordByWord
-            session.warmUp()
-            await waitUntil { session.modelStatus == .ready }
+            session.model.warmUp()
+            await waitUntil { session.model.status == .ready }
             var previews: [String] = []
             var commits: [String] = []
             session.onTranscriptPreview = { previews.append($0) }

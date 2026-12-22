@@ -45,8 +45,6 @@ final class AppState {
     /// The running `session.finish()`; Escape cancels it while the state is `.transcribing`.
     var finishTask: Task<Void, Never>?
     var lastDelivery: TextInjector.Delivery?
-    var modelDownloadProgress: Double?
-    var modelDownloadError: String?
     var launchAtLoginError: String?
     var learner = VocabularyLearner()
     var learning: (typer: LiveTyper, anchor: LiveTyper.EditAnchor)?
@@ -100,13 +98,9 @@ final class AppState {
     var isTargetLocked: Bool { output.status.isLocked }
     var isTargetInBackground: Bool { output.status.isInBackground }
     var promptRecording: Bool { output.isPaused }
-    var modelStatus: ModelStatus {
-        if let modelDownloadProgress { return .downloading(modelDownloadProgress) }
-        if let modelDownloadError { return .error(modelDownloadError) }
-        return session.modelStatus
-    }
-    var isModelMissing: Bool { !modelPath.isEmpty && !ModelDownload.isComplete(URL(fileURLWithPath: modelPath)) }
-    var modelPath: String { session.modelPath }
+    var model: SpeechModel { session.model }
+    var modelStatus: ModelStatus { model.status }
+    var modelPath: String { model.path }
     var waveformLevels: [Float] { session.waveformLevels }
     var audioSpectrum: AudioSpectrum { session.audioSpectrum }
     var recordingSeconds: Int { session.recordingSeconds }
@@ -254,7 +248,7 @@ final class AppState {
     var idleUnloadOption: IdleUnloadOption {
         didSet {
             defaults.set(idleUnloadOption.rawValue, forKey: Keys.idleUnloadSeconds)
-            session.idleUnloadDelay = idleUnloadOption.duration
+            model.idleUnloadDelay = idleUnloadOption.duration
         }
     }
 
@@ -363,11 +357,11 @@ final class AppState {
 
         self.session.livePreviewEnabled = self.livePreviewEnabled
         self.session.streamingCommitMode = self.streamingCommitMode
-        self.session.idleUnloadDelay = self.idleUnloadOption.duration
+        self.session.model.idleUnloadDelay = self.idleUnloadOption.duration
         syncVoiceGate()
         configureCallbacks()
         if autoWarmUp {
-            loadAndWarmModel()
+            model.load()
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let providers = await Task.detached(priority: .utility) {
@@ -399,7 +393,7 @@ final class AppState {
             guard let self, dictationState == .listening else { return }
             stopAndTranscribe()
         }
-        keyboard.onShortcutDown = { [weak self] in self?.session.prewarm() }
+        keyboard.onShortcutDown = { [weak self] in self?.model.prewarm() }
         keyboard.onSystemSuspend = { [weak self] in self?.handleSystemSuspend() }
         keyboard.onUndoInvalidated = { [weak self] in self?.invalidateUndo() }
         session.onPreviewChanged = { [weak self] in
