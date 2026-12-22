@@ -1046,6 +1046,38 @@ struct AppStateAndRegressionTests {
         #expect(pasted == ["raw version", "polished version"])
     }
 
+    @Test func pasteFromHistoryIsIgnoredWhileRecording() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let session = DictationSession(audio: MockAudio(), transcriber: MockTranscriber(text: ""), idleUnloadDelay: nil)
+        session.warmUp()
+        try await waitUntil { session.modelStatus == .ready }
+        var pasted = 0
+        let appState = AppState(
+            defaults: defaults,
+            session: session,
+            keyboard: DictationKeyboard(hotkeys: MockHotkeys()),
+            autoWarmUp: false,
+            isMicrophoneAuthorized: { true },
+            destinationProvider: { _ in nil },
+            deliverHandler: { _, _, _, _, _ in
+                pasted += 1
+                return .pasted
+            }
+        )
+        appState.soundCues = false
+        appState.haptics = false
+
+        appState.toggleRecording()
+        try await waitUntil { appState.dictationState == .listening }
+        appState.pasteEntry(TranscriptionEntry(text: "old", audioDuration: 1, inferenceDuration: 0))
+
+        #expect(appState.dictationState == .listening)
+        #expect(pasted == 0)
+        appState.cancelRecording()
+    }
+
     @Test func audioDeviceLostFinishesAndTranscribesCapturedSpeech() async throws {
         let (defaults, suite) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
