@@ -9,6 +9,8 @@ struct PillContentTests {
     private var name: String { DictationTarget.from(application: app).appName }
 
     init() async throws {
+        // Without it `NSRunningApplication.current` has no pid or name when this suite runs alone.
+        _ = NSApplication.shared
         let suite = "io.github.omnididact.Dictate.pill-content.\(UUID().uuidString)"
         let session = DictationSession(audio: MockAudio(samples: []), transcriber: MockTranscriber(text: ""),
                                        idleUnloadDelay: nil)
@@ -56,10 +58,10 @@ struct PillContentTests {
 
     private var content: PillContent { appState.pillContent(for: appState.dictationState, expanded: false) }
 
-    @Test func captions() throws {
+    @Test func captions() async throws {
         typealias Caption = PillContent.Caption
         let pid = app.processIdentifier
-        let rows: [(String, () throws -> Void, Caption)] = [
+        let rows: [(String, () async throws -> Void, Caption)] = [
             ("copy only", { listen(); appState.autoPaste = false },
              Caption(text: "Copy only · text goes to the clipboard")),
             ("prompt draft", { listen(paused: true) },
@@ -69,15 +71,34 @@ struct PillContentTests {
              Caption(text: "Pastes into the focused field when you stop")),
             ("field", { listen() }, Caption(text: name, app: pid)),
             ("locked", { listen(lock: true) }, Caption(text: "\(name) (locked)", app: pid)),
+            // Stop pastes into a frontmost app even when no field was found.
             ("no field", { listen(field: false) },
+             Caption(text: "No text field — will paste into \(name) on stop", tone: .attention)),
+            ("password field", {
+                listen(secure: true)
+                appState.output.commit("Hi")
+                // The typer finds out it is a password field on its first, asynchronous write.
+                for _ in 0..<200 where appState.output.status.typing != .noTarget {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+            },
              Caption(text: "No text field — will copy on stop", tone: .attention)),
-            ("background", { listen(lock: true); try switchAway() },
+            // Stop returns to a pinned app, or one with a known field, and pastes there.
+            ("background, locked", { listen(lock: true); try switchAway() },
+             Caption(text: "Not typing — will paste into \(name) on stop", tone: .attention)),
+            ("background, following a field", { listen(); try switchAway() },
+             Caption(text: "Not typing — will paste into \(name) on stop", tone: .attention)),
+            ("background, no field", { listen(field: false); try switchAway() },
+             Caption(text: "Not typing — click a text field (text will be copied)", tone: .attention)),
+            ("background, no paste permission",
+             { listen(lock: true); try switchAway(); appState.hasAutoPastePermission = false },
              Caption(text: "Not typing — click a text field (text will be copied)", tone: .attention)),
         ]
         for (label, arrange, expected) in rows {
             appState.autoPaste = true
             appState.typeWhileSpeaking = true
-            try arrange()
+            appState.hasAutoPastePermission = true
+            try await arrange()
             #expect(content.caption == expected, "\(label)")
             #expect(content.size.height == PillLayout.bar.height + PillLayout.captionHeight, "\(label)")
         }

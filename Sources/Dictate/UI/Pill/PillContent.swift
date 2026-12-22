@@ -120,9 +120,16 @@ extension AppState {
         if plain && !expanded { content.caption = pillCaption }
         if dictationState == .listening, !promptRecording, plain, autoPaste,
            output.status.isInBackground || output.status.isBuffering {
-            content.bufferingHint = "Buffering — click a text field or stop to copy"
+            content.bufferingHint = pasteTarget.map { "Buffering — stop to paste into \($0)" }
+                ?? "Buffering — click a text field or stop to copy"
         }
         if !isTargetInBackground, let target = activeTarget, target.element != nil { content.avoid = target }
+    }
+
+    /// The app Stop will paste into; nil when the text will only be copied.
+    private var pasteTarget: String? {
+        guard hasAutoPastePermission, !output.status.stopCopies else { return nil }
+        return activeTarget?.appName
     }
 
     private var pillCaption: PillContent.Caption {
@@ -134,8 +141,12 @@ extension AppState {
         let typing = dictationState == .listening && typeWhileSpeaking && livePreviewEnabled
             ? output.status.typing : .inactive
         switch typing {
-        case .stalled: return .init(text: "Not typing — click a text field (text will be copied)", tone: .attention)
-        case .noTarget: return .init(text: "No text field — will copy on stop", tone: .attention)
+        case .stalled:
+            return .init(text: pasteTarget.map { "Not typing — will paste into \($0) on stop" }
+                ?? "Not typing — click a text field (text will be copied)", tone: .attention)
+        case .noTarget:
+            return .init(text: pasteTarget.map { "No text field — will paste into \($0) on stop" }
+                ?? "No text field — will copy on stop", tone: .attention)
         case .typing, .inactive: break
         }
         if dictationState == .listening && session.streamingStalled {
