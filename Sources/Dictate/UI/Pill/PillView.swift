@@ -584,11 +584,11 @@ struct PillView: View {
         case .error(let message):
             Button {
                 presentation.onTooltipDismiss?()
-                if appState.canRedownloadModel { appState.redownloadModel() } else { appState.loadAndWarmModel() }
+                appState.model.retry()
             } label: {
                 HStack(spacing: 5) {
                     pillSymbol("exclamationmark.triangle.fill", size: 11)
-                    Text(appState.modelDownloadError != nil ? "Download failed · Retry" : "Model error · Retry")
+                    Text(appState.model.downloadError != nil ? "Download failed · Retry" : "Model error · Retry")
                         .fontWeight(.semibold)
                         .minimumScaleFactor(0.8)
                 }

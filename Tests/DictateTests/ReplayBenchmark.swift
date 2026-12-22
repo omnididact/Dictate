@@ -35,9 +35,9 @@ struct ReplayBenchmark {
         let gate = MicProximityMode.balanced.gateParameters(calibratedVoiceDB: nil)
         session.voiceGatePower = gate.minPower
         session.voiceFloorMultiplier = gate.floorMultiplier
-        session.warmUp()
-        while session.modelStatus == .loading { try await Task.sleep(for: .milliseconds(50)) }
-        try #require(session.modelStatus == .ready, "Parakeet did not load: \(session.modelStatus)")
+        session.model.warmUp()
+        while session.model.status == .loading { try await Task.sleep(for: .milliseconds(50)) }
+        try #require(session.model.status == .ready, "Parakeet did not load: \(session.model.status)")
 
         let run = Int(env["DICTATE_BENCH_RUN"] ?? "") ?? 1
         var results: [ClipResult] = []

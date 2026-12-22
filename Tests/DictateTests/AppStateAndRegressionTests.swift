@@ -33,8 +33,8 @@ struct AppStateAndRegressionTests {
         let audio = MockAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let transcriber = MockTranscriber(text: "Ship the release today.")
         let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(50), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let hotkeys = MockHotkeys()
         let keyboard = DictationKeyboard(hotkeys: hotkeys)
@@ -99,8 +99,8 @@ struct AppStateAndRegressionTests {
         let audio = MockAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let transcriber = MockTranscriber(text: "Should never appear")
         let session = DictationSession(audio: audio, transcriber: transcriber, idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let hotkeys = MockHotkeys()
         let appState = AppState(
@@ -131,8 +131,8 @@ struct AppStateAndRegressionTests {
 
         let audio = MockAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let session = DictationSession(audio: audio, transcriber: MockTranscriber(text: "Send it"), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let hotkeys = MockHotkeys()
         let appState = AppState(
@@ -185,8 +185,8 @@ struct AppStateAndRegressionTests {
         let audio = MockAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let transcriber = MockTranscriber(text: "para keet.")
         let session = DictationSession(audio: audio, transcriber: transcriber, idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let appState = AppState(
             defaults: defaults,
@@ -292,8 +292,8 @@ struct AppStateAndRegressionTests {
         let audio = MockAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let transcriber = MockTranscriber(text: "make the button blue")
         let session = DictationSession(audio: audio, transcriber: transcriber, idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let hotkeys = MockHotkeys()
         var copiedTexts: [String] = []
@@ -341,8 +341,8 @@ struct AppStateAndRegressionTests {
         let audio = MockAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let transcriber = MockTranscriber(text: "Hello ambiguous window.")
         let session = DictationSession(audio: audio, transcriber: transcriber, idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         var capturedAutoFocus: Bool?
         let appState = AppState(
@@ -391,7 +391,7 @@ struct AppStateAndRegressionTests {
             autoWarmUp: false
         )
         #expect(appState.idleUnloadOption == .never)
-        #expect(session.idleUnloadDelay == nil)
+        #expect(session.model.idleUnloadDelay == nil)
     }
 
     @Test func preferencesPersistAcrossAppStateRestarts() {
@@ -627,8 +627,8 @@ struct AppStateAndRegressionTests {
         let audio = MockAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let transcriber = MockTranscriber(text: "Hold mode test.")
         let session = DictationSession(audio: audio, transcriber: transcriber, idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let hotkeys = MockHotkeys()
         let appState = AppState(
@@ -673,8 +673,8 @@ struct AppStateAndRegressionTests {
         let session = DictationSession(
             audio: MockAudio(samples: Array(repeating: Float(0.2), count: 16_000)), transcriber: transcriber, idleUnloadDelay: nil
         )
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
         var copied: [String] = []
         let appState = AppState(
             defaults: defaults,
@@ -708,8 +708,8 @@ struct AppStateAndRegressionTests {
 
         let audio = MockAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let session = DictationSession(audio: audio, transcriber: MockTranscriber(text: "Newest"), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let appState = AppState(
             defaults: defaults,
@@ -758,8 +758,8 @@ struct AppStateAndRegressionTests {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let session = DictationSession(audio: MockAudio(), transcriber: MockTranscriber(text: "Hello"), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let appState = AppState(
             defaults: defaults,
@@ -1023,8 +1023,8 @@ struct AppStateAndRegressionTests {
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let session = DictationSession(audio: MockAudio(), transcriber: MockTranscriber(text: ""), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
         var pasted = 0
         let appState = AppState(
             defaults: defaults,
@@ -1056,8 +1056,8 @@ struct AppStateAndRegressionTests {
 
         let audio = MockAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let session = DictationSession(audio: audio, transcriber: MockTranscriber(text: "Saved before unplug."), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let appState = AppState(
             defaults: defaults,

@@ -376,8 +376,8 @@ struct TargetRoutingTests {
             previewInterval: .milliseconds(15),
             idleUnloadDelay: nil
         )
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         var committed: [String] = []
         session.onCommittedTranscript = { committed.append($0) }
@@ -602,8 +602,8 @@ struct TargetRoutingTests {
         let audio = MockRoutingAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let transcriber = MockRoutingTranscriber(text: "Make this sound clearer.")
         let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(20), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let app = NSRunningApplication.current
         let appState = AppState(
@@ -690,8 +690,8 @@ struct TargetRoutingTests {
         let audio = MockRoutingAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let transcriber = MockRoutingTranscriber(text: "Button alignment is off by four pixels.")
         let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(50), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let backgroundApps = NSWorkspace.shared.runningApplications.filter {
             !$0.isTerminated && $0.activationPolicy == .prohibited && $0.localizedName != nil
@@ -760,8 +760,8 @@ struct TargetRoutingTests {
         let audio = MockRoutingAudio(samples: Array(repeating: Float(0.2), count: 16_000))
         let transcriber = MockRoutingTranscriber(text: "Move this transcript here.")
         let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(50), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let backgroundApps = NSWorkspace.shared.runningApplications.filter {
             !$0.isTerminated && $0.activationPolicy == .prohibited && $0.localizedName != nil

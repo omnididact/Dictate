@@ -23,8 +23,8 @@ struct PromptReviewTests {
         let defaults = UserDefaults(suiteName: suite)!
         let session = DictationSession(audio: MockAudio(samples: Array(repeating: Float(0.2), count: 16_000)),
                                        transcriber: MockTranscriber(text: "make it shorter"), idleUnloadDelay: nil)
-        session.warmUp()
-        try await waitUntil { session.modelStatus == .ready }
+        session.model.warmUp()
+        try await waitUntil { session.model.status == .ready }
 
         let hotkeys = MockHotkeys()
         let recorder = Recorder()
