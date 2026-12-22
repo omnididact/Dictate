@@ -214,6 +214,8 @@ final class LivePreview {
                     }
                 }
 
+                // Stopping mid-pass clears the text; that is not a commit.
+                guard !Task.isCancelled else { return }
                 let now = start.duration(to: clock.now)
                 let committed = draft.stabilizer.committed != committedBefore
                 if committed {
