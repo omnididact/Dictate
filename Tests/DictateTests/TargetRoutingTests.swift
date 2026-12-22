@@ -1054,24 +1054,25 @@ struct TargetRoutingTests {
         try await Task.sleep(for: .milliseconds(100))
         #expect(await InputFieldResolver.focusAndVerify(elemA, in: pidA))
 
-        let step1 = await TextInjector.retypeAsync(from: "", to: "What can we add?", in: pidA)
+        let macA = MacFieldAccess(pid: pidA)
+        let step1 = await TextInjector.retypeAsync(from: "", to: "What can we add?", in: macA)
         #expect(step1.completed)
-        let step2 = await TextInjector.retypeAsync(from: "What can we add?", to: "What can we add? In one app, having", in: pidA)
+        let step2 = await TextInjector.retypeAsync(from: "What can we add?", to: "What can we add? In one app, having", in: macA)
         #expect(step2.completed)
-        let step3 = await TextInjector.retypeAsync(from: "What can we add? In one app, having", to: "What can we add? In one app, Having a feature and so", in: pidA)
+        let step3 = await TextInjector.retypeAsync(from: "What can we add? In one app, having", to: "What can we add? In one app, Having a feature and so", in: macA)
         #expect(step3.completed)
-        let step4 = await TextInjector.retypeAsync(from: "What can we add? In one app, Having a feature and so", to: "What can we add? In one app, Having a feature and Like this.", in: pidA)
+        let step4 = await TextInjector.retypeAsync(from: "What can we add? In one app, Having a feature and so", to: "What can we add? In one app, Having a feature and Like this.", in: macA)
         #expect(step4.completed)
         let step5 = await TextInjector.retypeAsync(
             from: "What can we add? In one app, Having a feature and Like this.",
             to: "What can we add? In one app, Having a mode and Like this.",
-            in: pidA
+            in: macA
         )
         #expect(step5.completed)
         let step6 = await TextInjector.retypeAsync(
             from: "What can we add? In one app, Having a mode and Like this.",
             to: "What can we add? In one app, Having a mode and Like this. Works!",
-            in: pidA
+            in: macA
         )
         #expect(step6.completed)
         try await Task.sleep(for: .milliseconds(120))
