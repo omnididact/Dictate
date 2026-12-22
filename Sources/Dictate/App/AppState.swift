@@ -38,8 +38,6 @@ final class AppState {
     var launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
     /// True while onboarding's "Try it" step is on screen, so the pill treats that dictation as practice.
     var practiceDictationActive = false
-    /// Mirrors whether the pill's live transcript drawer is open (set by the pill controller).
-    var pillTranscriptExpanded = false
     /// A dictation asked for while the previous one was still transcribing; it starts as soon as that ends.
     var pendingStart: PendingStart?
     /// The running `session.finish()`; Escape cancels it while the state is `.transcribing`.
@@ -396,10 +394,6 @@ final class AppState {
         keyboard.onShortcutDown = { [weak self] in self?.model.prewarm() }
         keyboard.onSystemSuspend = { [weak self] in self?.handleSystemSuspend() }
         keyboard.onUndoInvalidated = { [weak self] in self?.invalidateUndo() }
-        session.onPreviewChanged = { [weak self] in
-            guard let self, pillTranscriptExpanded else { return }
-            onPillVisibilityNeedsUpdate?()
-        }
         keyboard.onAction = { [weak self] action in
             guard let self else { return false }
             switch action {

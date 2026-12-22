@@ -291,31 +291,11 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
             promptRecording: appState.promptRecording,
             showEnhanceStreamInPill: appState.showEnhanceStreamInPill
         )
-        if appState.pillTranscriptExpanded != isExpanded { appState.pillTranscriptExpanded = isExpanded }
-        let size: CGSize
-        if state == .listening {
-            let compact = !appState.isEditingSelection
-            size = PillLayout.listeningSize(
-                characters: 0,
-                expanded: isExpanded,
-                compactStream: compact,
-                caption: compact && appState.dictionaryVoiceTarget == nil
-            )
-        } else if case .completed(_, let pasted) = state {
-            if appState.shouldEvaporateCompletion(pasted: pasted) {
-                size = CGSize(width: 296, height: PillLayout.bar.height)
-            } else {
-                size = PillLayout.completedSize(appState.completionFeedback(pasted: pasted))
-            }
-        } else if state == .idle, PillLayout.idleIsWide(appState.modelStatus) {
-            size = CGSize(width: PillLayout.idleWideWidth, height: PillLayout.bar.height)
-        } else {
-            size = PillLayout.size(for: state ?? .idle)
-        }
+        let content = state.map { appState.pillContent(for: $0, expanded: isExpanded) }
+        let size = content?.size ?? PillLayout.size(for: .idle)
 
         let avoidRect: CGRect? = {
-            guard state == .listening, !userDraggedDuringSession, !appState.isTargetInBackground,
-                  let activeTarget = appState.activeTarget, let element = activeTarget.element else {
+            guard !userDraggedDuringSession, let activeTarget = content?.avoid, let element = activeTarget.element else {
                 cachedAvoidTarget = nil
                 cachedAvoidRect = nil
                 return nil
@@ -407,12 +387,7 @@ final class FloatingPanelController: NSObject, NSWindowDelegate {
             return
         }
 
-        let isCleanEvaporation: Bool = {
-            if case .completed(_, let pasted) = state, appState.shouldEvaporateCompletion(pasted: pasted) { return true }
-            return false
-        }()
-
-        if isCleanEvaporation {
+        if content?.evaporates == true {
             presentation.state = state
             presentation.expanded = false
             presentation.size = size

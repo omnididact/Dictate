@@ -16,11 +16,9 @@ struct PillView: View {
 
     var body: some View {
         let size = presentation.size
+        let content = presentation.state.map { appState.pillContent(for: $0, expanded: presentation.expanded) }
         let evaporatingEntryID: UUID? = {
-            if case .completed(let entry, let pasted) = presentation.state,
-               appState.shouldEvaporateCompletion(pasted: pasted) {
-                return entry.id
-            }
+            if case .completed(let entry, _) = presentation.state, content?.evaporates == true { return entry.id }
             return nil
         }()
 
@@ -35,7 +33,7 @@ struct PillView: View {
                         PromptReviewView(appState: appState, review: review)
                             .frame(width: PillLayout.canvas.width, height: PillLayout.canvas.height)
                             .transition(.opacity)
-                    } else if let state = presentation.state {
+                    } else if let state = presentation.state, let content {
                         VStack(spacing: 0) {
                             let barHeight: CGFloat = {
                                 switch state {
@@ -43,15 +41,15 @@ struct PillView: View {
                                 default: return PillLayout.bar.height
                                 }
                             }()
-                            mainBar(for: state, height: barHeight)
+                            mainBar(for: state, content, height: barHeight)
                                 .frame(width: size.width, height: barHeight)
 
                             if state == .listening && presentation.expanded {
                                 expandedTranscript
                                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                                     .transition(.opacity)
-                            } else if state == .listening && size.height > PillLayout.bar.height {
-                                listeningCaption
+                            } else if let caption = content.caption, size.height > PillLayout.bar.height {
+                                captionLine(caption)
                                     .frame(height: PillLayout.captionHeight, alignment: .top)
                                     .offset(y: -4)
                             }
@@ -66,7 +64,7 @@ struct PillView: View {
                 .foregroundStyle(.white)
                 .overlay {
                     if presentation.state == .listening && !appState.isMicrophoneMuted {
-                        let rimTint = appState.isBufferingLiveOutput
+                        let rimTint = content?.bufferingHint != nil
                             ? DictateTheme.attention.opacity(0.36)
                             : Color(red: 0.68, green: 0.84, blue: 1.0).opacity(0.20)
                         DictateTheme.shape
@@ -110,138 +108,120 @@ struct PillView: View {
     }
 
     @ViewBuilder
-    private func mainBar(for state: DictationState, height: CGFloat) -> some View {
+    private func mainBar(for state: DictationState, _ content: PillContent, height: CGFloat) -> some View {
         HStack(spacing: Self.sectionGap) {
-            leading(for: state)
+            leading(content.leading)
                 .frame(width: Self.buttonSize, height: Self.buttonSize)
 
-            center(for: state)
+            center(for: state, content)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
                 .id(state.phase)
                 .transition(.opacity)
 
-            trailing(for: state)
+            HStack(spacing: Self.clusterGap) {
+                ForEach(Array(content.controls.enumerated()), id: \.offset) { _, control in
+                    button(for: control)
+                }
+            }
         }
         .padding(.horizontal, Self.edgeInset)
         .frame(height: height)
         .coordinateSpace(name: "pillBar")
     }
 
-    @ViewBuilder private func leading(for state: DictationState) -> some View {
-        switch state {
-        case .idle:
+    @ViewBuilder private func leading(_ leading: PillContent.Leading?) -> some View {
+        switch leading {
+        case .record:
             recordButton
-        case .completed(_, let pasted):
-            if case .failed = appState.completionFeedback(pasted: pasted) {
-                statusIcon("doc.on.clipboard", color: DictateTheme.attention)
-            } else {
-                recordButton
-            }
-        case .listening:
+        case .stop:
             stopButton
-        case .enhancing:
-            statusIcon("sparkles", color: DictateTheme.prompt)
-                .symbolEffect(.pulse, isActive: !reduceMotion)
-        case .promptReview:
+        case .icon(let symbol, let tone, let pulses):
+            statusIcon(symbol, color: color(tone))
+                .symbolEffect(.pulse, isActive: pulses && !reduceMotion)
+        case nil:
             EmptyView()
-        case .transcribing:
-            statusIcon("waveform", color: DictateTheme.processing)
-                .symbolEffect(.pulse, isActive: !reduceMotion)
-        case .microphonePermission:
-            statusIcon("mic.slash.fill", color: DictateTheme.attention)
-        case .error:
-            statusIcon("exclamationmark.triangle.fill", color: DictateTheme.failure)
         }
     }
 
-    @ViewBuilder private func trailing(for state: DictationState) -> some View {
-        switch state {
-        case .idle:
-            HStack(spacing: Self.clusterGap) {
-                promptButton
-                pillButton("slider.horizontal.3", "History and settings") {
-                    appState.onOpenSettings?(.history)
-                }
+    @ViewBuilder private func button(for control: PillContent.Control) -> some View {
+        switch control {
+        case .record:
+            recordButton
+        case .prompt(let provider, let active):
+            promptButton(provider: provider, active: active)
+        case .settings:
+            pillButton("slider.horizontal.3", "History and settings") {
+                appState.onOpenSettings?(.history)
             }
-        case .listening:
-            HStack(spacing: Self.clusterGap) {
-                if !appState.isEditingSelection && appState.dictionaryVoiceTarget == nil {
-                    muteButton
-                    if appState.canToggleTargetLock {
-                        targetLockIconButton
-                    }
-                    expandButton
-                } else if appState.isEditingSelection && (presentation.expanded || appState.showEnhanceStreamInPill) {
-                    expandButton
-                }
-                if appState.canSwitchToPrompt && !appState.availablePromptProviders.isEmpty {
-                    promptButton
-                }
-            }
-        case .enhancing:
+        case .mute(let muted):
+            muteButton(muted: muted)
+        case .lock(let locked, let buffered, let app):
+            lockButton(locked: locked, buffered: buffered, appName: app)
+        case .expand:
+            expandButton
+        case .cancelEnhancement:
             pillButton("xmark", "Cancel enhancement (Esc)", iconScale: 0.90) {
                 appState.dismissPrompt()
             }
-        case .transcribing:
+        case .stopTranscribing:
             pillButton("xmark", "Stop transcribing and copy what was heard (Esc)", iconScale: 0.90) {
                 appState.cancelRecording()
             }
-        case .promptReview:
-            EmptyView()
-        case .completed(let entry, let pasted):
-            HStack(spacing: Self.clusterGap) {
-                let completion = appState.completionFeedback(pasted: pasted)
-                if completion == .pasted(undoable: true) {
-                    undoButton
-                }
-                if case .failed(_, .accessibility?) = completion {
-                    textButton("Fix", help: "Open Accessibility settings so Dictate can paste") {
-                        appState.openAccessibilitySettings()
-                        appState.dismissCompletion()
-                    }
-                }
-                let copied = copiedID == entry.id
-                pillButton(
-                    copied ? "checkmark" : "doc.on.doc",
-                    "Copy transcript",
-                    color: copied ? DictateTheme.success : .white.opacity(0.88)
-                ) {
-                    appState.copyEntry(entry)
-                    copiedID = entry.id
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.2))
-                        if copiedID == entry.id { copiedID = nil }
-                    }
+        case .undo:
+            undoButton
+        case .fixAccessibility:
+            textButton("Fix", help: "Open Accessibility settings so Dictate can paste") {
+                appState.openAccessibilitySettings()
+                appState.dismissCompletion()
+            }
+        case .copy(let entry):
+            let copied = copiedID == entry.id
+            pillButton(
+                copied ? "checkmark" : "doc.on.doc",
+                "Copy transcript",
+                color: copied ? DictateTheme.success : .white.opacity(0.88)
+            ) {
+                appState.copyEntry(entry)
+                copiedID = entry.id
+                Task {
+                    try? await Task.sleep(for: .seconds(1.2))
+                    if copiedID == entry.id { copiedID = nil }
                 }
             }
-        case .microphonePermission:
-            HStack(spacing: Self.clusterGap) {
-                pillButton("gearshape", "Allow microphone access") {
-                    appState.fixMicrophonePermission()
-                }
-                pillButton("xmark", "Dismiss", iconScale: 0.88) {
-                    appState.dismissMicrophonePrompt()
-                }
+        case .allowMicrophone:
+            pillButton("gearshape", "Allow microphone access") {
+                appState.fixMicrophonePermission()
             }
-        case .error:
-            HStack(spacing: Self.clusterGap) {
-                recordButton
-                pillButton("xmark", "Dismiss error", iconScale: 0.88) {
-                    appState.dismissError()
-                }
+        case .dismissMicrophone:
+            pillButton("xmark", "Dismiss", iconScale: 0.88) {
+                appState.dismissMicrophonePrompt()
+            }
+        case .dismissError:
+            pillButton("xmark", "Dismiss error", iconScale: 0.88) {
+                appState.dismissError()
             }
         }
     }
 
-    @ViewBuilder private func center(for state: DictationState) -> some View {
+    private func color(_ tone: PillContent.Tone) -> Color {
+        switch tone {
+        case .muted: .white.opacity(0.62)
+        case .attention: DictateTheme.attention
+        case .processing: DictateTheme.processing
+        case .prompt: DictateTheme.prompt
+        case .failure: DictateTheme.failure
+        }
+    }
+
+    @ViewBuilder private func center(for state: DictationState, _ content: PillContent) -> some View {
         switch state {
         case .idle:
             shortcut
                 .frame(maxWidth: .infinity, alignment: .center)
                 .dragHandle()
         case .listening:
-            recording
+            recording(content)
         case .enhancing(let name):
             Text("Enhancing with \(name)…")
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -252,8 +232,8 @@ struct PillView: View {
             Text(appState.modelStatus == .loading ? "Loading model…" : "Transcribing…")
                 .frame(maxWidth: .infinity, alignment: .center)
                 .dragHandle()
-        case .completed(let entry, let pasted):
-            let completion = appState.completionFeedback(pasted: pasted)
+        case .completed(let entry, _):
+            let completion = content.completion ?? .copied
             if case .failed(let message, _) = completion, copiedID != entry.id {
                 Text(verbatim: message)
                     .font(.system(size: 11, weight: .medium))
@@ -295,20 +275,13 @@ struct PillView: View {
         }
     }
 
-    private var recording: some View {
-        let showLabel = presentation.expanded || appState.isEditingSelection
-        let labelText: String = {
-            if appState.isEditingSelection { return "Speak your edit" }
-            if appState.modelStatus == .loading { return "Loading model…" }
-            if appState.promptRecording { return "Enhance draft" }
-            return "Live transcript"
-        }()
-        return HStack(spacing: 8) {
+    private func recording(_ content: PillContent) -> some View {
+        HStack(spacing: 8) {
             ZStack(alignment: .leading) {
                 HStack(spacing: 8) {
-                    LiquidGlassHarmonicsWaveform(appState: appState, fillsWidth: !showLabel)
-                    if showLabel {
-                        Text(labelText)
+                    LiquidGlassHarmonicsWaveform(appState: appState, fillsWidth: content.label == nil)
+                    if let label = content.label {
+                        Text(label)
                             .fontWeight(.medium)
                             .foregroundStyle(.white.opacity(0.88))
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -331,13 +304,13 @@ struct PillView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .dragHandle()
 
-            if appState.isBufferingLiveOutput && !appState.isMicrophoneMuted
-                && (presentation.expanded || presentation.size.height <= PillLayout.bar.height) {
+            if let hint = content.bufferingHint, !appState.isMicrophoneMuted,
+               presentation.expanded || presentation.size.height <= PillLayout.bar.height {
                 Circle()
                     .fill(DictateTheme.attention)
                     .frame(width: 6, height: 6)
                     .shadow(color: DictateTheme.attention.opacity(0.65), radius: 3)
-                    .pillHoverTooltip("Buffering — click a text field or stop to copy", presentation: presentation)
+                    .pillHoverTooltip(hint, presentation: presentation)
                     .accessibilityLabel("Buffering dictation")
             }
 
@@ -367,65 +340,29 @@ struct PillView: View {
         }
     }
 
-    /// One line under the compact listening bar saying where the words are going.
-    private var listeningCaption: some View {
-        let info = listeningCaptionInfo
+    private func captionLine(_ caption: PillContent.Caption) -> some View {
+        let icon = caption.app.flatMap(AppIconCache.icon(for:))
+        let text = caption.app != nil && icon == nil ? "→ \(caption.text)" : caption.text
         return HStack(spacing: 4) {
-            if let icon = info.appIcon {
+            if let icon {
                 Image(nsImage: icon)
                     .resizable()
                     .interpolation(.high)
                     .frame(width: 13, height: 13)
                     .accessibilityHidden(true)
             }
-            Text(verbatim: info.text)
+            Text(verbatim: text)
                 .font(.system(size: 10.5, weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .minimumScaleFactor(0.85)
-                .foregroundStyle(info.color)
+                .foregroundStyle(color(caption.tone))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, Self.edgeInset + Self.buttonSize + Self.sectionGap)
         .padding(.trailing, Self.edgeInset)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(info.appIcon == nil ? info.text : "Typing into \(info.text)")
-    }
-
-    private var listeningCaptionInfo: (text: String, color: Color, appIcon: NSImage?) {
-        let muted = Color.white.opacity(0.62)
-        if appState.modelStatus == .loading {
-            return ("Loading model… keep talking", DictateTheme.processing, nil)
-        }
-        if appState.promptRecording {
-            return ("Prompt draft · you review it before it’s inserted", DictateTheme.prompt, nil)
-        }
-        if !appState.autoPaste {
-            return ("Copy only · text goes to the clipboard", muted, nil)
-        }
-        switch appState.liveTypingStatus {
-        case .stalled:
-            return ("Not typing — click a text field (text will be copied)", DictateTheme.attention, nil)
-        case .noTarget:
-            return ("No text field — will copy on stop", DictateTheme.attention, nil)
-        case .typing, .inactive:
-            break
-        }
-        if appState.isStreamingStalled {
-            return ("Still working — text will appear when ready", DictateTheme.attention, nil)
-        }
-        if let target = appState.activeTarget {
-            let field = target.fieldLabel.flatMap { $0.isEmpty ? nil : " · \($0)" } ?? ""
-            let lock = appState.isTargetLocked ? " (locked)" : ""
-            if let icon = AppIconCache.icon(for: target.pid) {
-                return ("\(target.appName)\(field)\(lock)", muted, icon)
-            }
-            return ("→ \(target.appName)\(field)\(lock)", muted, nil)
-        }
-        if appState.outputMode == .streamLive {
-            return ("Click a text field to type into it", muted, nil)
-        }
-        return ("Pastes into the focused field when you stop", muted, nil)
+        .accessibilityLabel(icon == nil ? text : "Typing into \(text)")
     }
 
     private var hairlineDivider: some View {
@@ -462,18 +399,9 @@ struct PillView: View {
         }
     }
 
-    @ViewBuilder private var promptButton: some View {
-        if appState.availablePromptProviders.isEmpty {
-            pillButton(
-                "sparkles",
-                "Enhance prompt needs Codex or Claude Code · Open settings",
-                color: .white.opacity(0.32)
-            ) {
-                appState.onOpenSettings?(.enhance)
-            }
-        } else {
-            let active = appState.promptRecording
-            let help = active ? "Use plain dictation" : "Enhance prompt with \(appState.promptProvider.name)"
+    @ViewBuilder private func promptButton(provider: PromptProvider?, active: Bool) -> some View {
+        if let provider {
+            let help = active ? "Use plain dictation" : "Enhance prompt with \(provider.name)"
             pillButton(
                 "sparkles",
                 help,
@@ -483,12 +411,19 @@ struct PillView: View {
                 appState.togglePromptRecording()
             }
             .accessibilityValue(active ? "On" : "Off")
+        } else {
+            pillButton(
+                "sparkles",
+                "Enhance prompt needs Codex or Claude Code · Open settings",
+                color: .white.opacity(0.32)
+            ) {
+                appState.onOpenSettings?(.enhance)
+            }
         }
     }
 
-    private var muteButton: some View {
-        let muted = appState.isMicrophoneMuted
-        return pillButton(
+    private func muteButton(muted: Bool) -> some View {
+        pillButton(
             muted ? "mic.slash.fill" : "mic.fill",
             muted ? "Unmute microphone" : "Mute microphone",
             color: muted ? DictateTheme.attention : .white.opacity(0.84),
@@ -498,10 +433,7 @@ struct PillView: View {
         }
     }
 
-    private var targetLockIconButton: some View {
-        let locked = appState.isTargetLocked
-        let buffered = appState.isTargetInBackground
-        let appName = appState.activeTarget?.appName ?? "app"
+    private func lockButton(locked: Bool, buffered: Bool, appName: String) -> some View {
         let tip: String = {
             if locked {
                 return buffered
