@@ -32,6 +32,8 @@ final class LiveOutput {
         /// The field stopped taking text, so new words are held until it does or until stop.
         var isBuffering = false
         var typing = LiveTypingStatus.noTarget
+        /// Stopping now would only copy the text, not paste it into the target.
+        var stopCopies = true
     }
 
     struct Delivered {
@@ -96,7 +98,15 @@ final class LiveOutput {
     var status: Status {
         guard !isStopped else { return Status() }
         return Status(target: target, isLocked: isLocked, isInBackground: isInBackground,
-                      isBuffering: isBuffering, typing: typing)
+                      isBuffering: isBuffering, typing: typing, stopCopies: stopCopies)
+    }
+
+    /// Mirrors the choice `deliver` and `TextInjector.focusAction` make.
+    private var stopCopies: Bool {
+        guard let destination else { return true }
+        if isInBackground { return !destination.returnToTarget }
+        // A password field with focus is never pasted into.
+        return typer.map { $0.refusedSecureField && $0.typed.isEmpty } ?? false
     }
 
     private var typing: LiveTypingStatus {
