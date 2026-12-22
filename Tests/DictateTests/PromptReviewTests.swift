@@ -88,4 +88,17 @@ struct PromptReviewTests {
         #expect(appState.history.isEmpty)
         #expect(!harness.hotkeys.capturingEscape)
     }
+
+    @Test func cancellingASpokenEditReleasesEscape() async throws {
+        let harness = try await makeHarness()
+        let appState = harness.appState
+        defer { UserDefaults.standard.removePersistentDomain(forName: harness.suite) }
+
+        appState.openSelectionIfAvailable()
+        appState.toggleRecording()
+        harness.hotkeys.onEscapePressed?()
+
+        #expect(appState.dictationState == .idle)
+        #expect(!harness.hotkeys.capturingEscape)
+    }
 }

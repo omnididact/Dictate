@@ -235,8 +235,7 @@ extension AppState {
         output.cancel()
         discardRecording()
         session.cancel()
-        selection = nil
-        spokenEdit = nil
+        dropSpokenEdit()
         pasteDestination = nil
         dictationState = .idle
     }
@@ -330,9 +329,15 @@ extension AppState {
     }
 
     private func abandonRecordingState() {
+        dropSpokenEdit()
+        discardRecording()
+    }
+
+    /// A spoken edit keeps its review open while recording; ending the recording early ends the review too.
+    private func dropSpokenEdit() {
+        if selection != nil { keyboard.setPromptActive(false) }
         selection = nil
         spokenEdit = nil
-        discardRecording()
     }
 
     private func discardRecording() {
