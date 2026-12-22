@@ -13,6 +13,8 @@ final class ManualClock: Clock, @unchecked Sendable {
     private struct Sleeper {
         let id: UUID
         let deadline: Instant
+        /// A sleep with a tolerance is a timeout guarding other work, not the next tick of a loop.
+        let isTimeout: Bool
         let continuation: CheckedContinuation<Void, any Error>
     }
 
@@ -23,13 +25,16 @@ final class ManualClock: Clock, @unchecked Sendable {
 
     var now: Instant { lock.withLock { current } }
     var minimumResolution: Duration { .zero }
-    var sleeperCount: Int { lock.withLock { sleepers.count } }
+    /// Timeouts are left out, so `tick` returns only once the loop under test sleeps again.
+    var sleeperCount: Int { lock.withLock { count(timeouts: false) } }
+
+    private func count(timeouts: Bool) -> Int { sleepers.count { $0.isTimeout == timeouts } }
 
     func sleep(until deadline: Instant, tolerance: Duration?) async throws {
         let id = UUID()
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
-                register(Sleeper(id: id, deadline: deadline, continuation: continuation))
+                register(Sleeper(id: id, deadline: deadline, isTimeout: tolerance != nil, continuation: continuation))
             }
         } onCancel: {
             cancel(id)
@@ -45,15 +50,15 @@ final class ManualClock: Clock, @unchecked Sendable {
         due.forEach { $0.continuation.resume() }
     }
 
-    func waitForSleepers(_ count: Int = 1) async {
-        while !Task.isCancelled, let wakeup = wakeupUnlessSleeping(count) {
+    func waitForSleepers(_ count: Int = 1, timeouts: Bool = false) async {
+        while !Task.isCancelled, let wakeup = wakeupUnlessSleeping(count, timeouts: timeouts) {
             await wakeup.wait()
         }
     }
 
-    private func wakeupUnlessSleeping(_ count: Int) -> Wakeup? {
+    private func wakeupUnlessSleeping(_ target: Int, timeouts: Bool) -> Wakeup? {
         lock.withLock {
-            guard sleepers.count < count else { return nil }
+            guard count(timeouts: timeouts) < target else { return nil }
             let wakeup = Wakeup()
             sleeperWakeups.append(wakeup)
             return wakeup

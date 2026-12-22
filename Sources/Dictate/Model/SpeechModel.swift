@@ -27,14 +27,29 @@ final class SpeechModel {
             model.scheduleIdleUnloadIfNeeded()
         }
 
+        var isReady: Bool { model.isReady }
+
         /// Loads an unloaded model and waits for it; a nil timeout waits as long as it takes.
         func waitUntilReady(timeout: Duration?) async throws {
             if model.state == .standby { model.warmUp() }
-            let deadline = timeout.map { ContinuousClock.now + $0 }
-            while model.warmUpTask != nil {
+            let (events, event) = AsyncStream<Bool>.makeStream()
+            let expiry = timeout.map { timeout in
+                Task { [clock = model.clock] in
+                    try await clock.sleep(for: timeout, tolerance: .zero)
+                    event.yield(true)
+                }
+            }
+            defer { expiry?.cancel() }
+            var next = events.makeAsyncIterator()
+            while let warmUp = model.warmUpTask {
+                Task {
+                    await warmUp.value
+                    event.yield(false)
+                }
+                // Cancelling the waiting task ends the stream, so this returns at once.
+                let timedOut = await next.next()
                 try Task.checkCancellation()
-                if let deadline, ContinuousClock.now >= deadline { throw DictationSession.Failure.modelLoadTimedOut }
-                try await Task.sleep(for: .milliseconds(50))
+                if timedOut == true, model.warmUpTask != nil { throw DictationSession.Failure.modelLoadTimedOut }
             }
             try Task.checkCancellation()
             guard model.state == .ready else { throw DictationSession.Failure.modelUnavailable }
@@ -80,7 +95,7 @@ final class SpeechModel {
     /// What is in memory. Never `.downloading`.
     private var state: ModelStatus = .loading
     @ObservationIgnored private var uses = 0
-    @ObservationIgnored private var isUnloading = false
+    @ObservationIgnored private var unloading: Task<Void, Never>?
     @ObservationIgnored private var warmUpTask: Task<Void, Never>?
     @ObservationIgnored private var idleUnloadTask: Task<Void, Never>?
     @ObservationIgnored private var memoryPressure: MemoryPressureMonitor?
@@ -121,7 +136,7 @@ final class SpeechModel {
         guard warmUpTask == nil else { return }
         state = .loading
         warmUpTask = Task {
-            while isUnloading { try? await Task.sleep(for: .milliseconds(5)) }
+            await unloading?.value
             do {
                 try await transcriber.warmUp()
                 warmUpTask = nil
@@ -187,13 +202,12 @@ final class SpeechModel {
 
     /// Unloads the model and loads it again, after its files were replaced.
     private func reload() {
-        guard uses == 0, warmUpTask == nil, !isUnloading else { return }
+        guard uses == 0, warmUpTask == nil, unloading == nil else { return }
         cancelIdleUnload()
         state = .loading
-        isUnloading = true
-        Task {
+        unloading = Task {
             await transcriber.unload()
-            isUnloading = false
+            unloading = nil
             warmUp()
         }
     }
@@ -216,12 +230,13 @@ final class SpeechModel {
     /// Unloads only while nothing is using or loading the model. A warm-up that starts later waits
     /// for this unload to finish first, so a stale unload can never empty a freshly loaded model.
     private func unloadIfIdle() async {
-        guard uses == 0, state == .ready, warmUpTask == nil, !isUnloading else { return }
+        guard uses == 0, state == .ready, warmUpTask == nil, unloading == nil else { return }
         idleUnloadTask = nil
         state = .standby
-        isUnloading = true
-        await transcriber.unload()
-        isUnloading = false
+        let unload = Task { await transcriber.unload() }
+        unloading = unload
+        await unload.value
+        unloading = nil
         logger.info("Unloaded Parakeet models while idle")
     }
 
