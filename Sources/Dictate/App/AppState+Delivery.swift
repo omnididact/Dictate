@@ -128,6 +128,8 @@ extension AppState {
     }
 
     func pasteEntry(_ entry: TranscriptionEntry, enhanced: Bool = false) {
+        // A paste mid-recording would drop the live typer and leave the mic with no way to stop it.
+        guard ![.microphonePermission, .listening, .transcribing].contains(dictationState) else { return }
         let text = enhanced ? (entry.enhanced?.text ?? entry.text) : entry.text
         let output = TranscriptionEntry(
             id: entry.id,
