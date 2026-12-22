@@ -553,3 +553,50 @@ private actor FlakyTranscriber: DictationTranscriber {
         return TranscriptionResult(text: "Recovered text.", audioDurationSeconds: 1, inferenceDurationSeconds: 0.01, tokenCount: 2)
     }
 }
+
+@Suite(.timeLimit(.minutes(1))) @MainActor struct StoppedPreviewTraceTests {
+    @Test func stoppingDuringAPassDoesNotCountACommit() async throws {
+        let audio = StopReplayAudio()
+        let clock = ManualClock()
+        let transcriber = HoldingTranscriber()
+        let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(10),
+                                       idleUnloadDelay: nil, clock: clock)
+        session.streamingCommitMode = .wordByWord
+        session.model.warmUp()
+        await waitUntil { session.model.status == .ready }
+        #expect(try session.start(deviceID: nil, destination: .transcript, formatting: .init(dictionary: [], spokenPrefix: nil)))
+        await clock.waitForSleepers()
+        for _ in 0..<3 {
+            audio.append(value: 0.2, count: 3_200)
+            await clock.tick(by: .milliseconds(10))
+        }
+        #expect(!session.committedTranscript.isEmpty)
+        let commits = session.trace.commitCount
+
+        await transcriber.holdNextCall()
+        audio.append(value: 0.2, count: 3_200)
+        clock.advance(by: .milliseconds(10))
+        await transcriber.entered.wait()
+        let previewTask = session.previewTask
+        session.cancel()
+        transcriber.release.fire()
+        await previewTask?.value
+        #expect(session.trace.commitCount == commits)
+    }
+}
+
+private actor HoldingTranscriber: DictationTranscriber {
+    let entered = Wakeup()
+    let release = Wakeup()
+    private var holding = false
+    func holdNextCall() { holding = true }
+    func warmUp() async throws {}
+    func unload() async {}
+    func transcribe(samples: [Float]) async throws -> TranscriptionResult {
+        if holding {
+            entered.fire()
+            await release.wait()
+        }
+        return TranscriptionResult(text: "one two three", audioDurationSeconds: 1, inferenceDurationSeconds: 0.01, tokenCount: 3)
+    }
+}
