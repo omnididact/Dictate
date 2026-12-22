@@ -76,6 +76,16 @@ struct LiveTyperTests {
         #expect(field.caret == 11)
     }
 
+    @Test func refusedTextAfterSelectingDoesNotLetDeleteTakeTheSelection() async {
+        let field = MemoryField()
+        let typer = typer(field)
+        #expect(await typer.updateAsync(to: "Hello wrld"))
+        field.refusesText = true
+        for _ in 0..<3 { await typer.updateAsync(to: "Hello world", allowShrink: true) }
+        #expect(field.text == "Hello world")
+        #expect(typer.typed == "Hello world")
+    }
+
     @Test func nativeFieldIsStillWrittenInTheBackground() async {
         let field = MemoryField()
         let typer = typer(field)

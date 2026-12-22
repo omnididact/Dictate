@@ -540,9 +540,17 @@ final class LiveTyper {
         return access.string(in: field, range: CFRange(location: slice.location, length: slice.length))
     }
 
+    private func replace(in field: AXUIElement, with text: String) -> Replacement {
+        let result = write(text, over: field)
+        // A refused write can leave part of our text selected, and a keystroke Delete would take
+        // all of it at once. With nothing typed yet, the selection is the user's and typing replaces it.
+        if result == .unchanged, !typed.isEmpty { placeCaretAfterTypedText(in: field) }
+        return result
+    }
+
     /// Replaces our range in the field and checks it took. When the field reports its length
     /// reliably, only the affected range is read back instead of the whole value.
-    private func replace(in field: AXUIElement, with text: String) -> Replacement {
+    private func write(_ text: String, over field: AXUIElement) -> Replacement {
         guard range.location >= 0, range.length >= 0 else { return .conflict }
         let ours = NSRange(location: range.location, length: range.length)
         var fullBefore: NSString?
