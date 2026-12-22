@@ -152,11 +152,9 @@ extension AppState {
                 started = try session.start(deviceID: refreshed, destination: destination, formatting: placeholder)
             }
             guard started else { return false }
-            let plannedDestination = (!editing && destination == .transcript)
-                ? destinationProvider(previousApplication)
-                : pasteDestination
+            let isDictation = !editing && destination == .transcript
+            let plannedDestination = isDictation ? destinationProvider(previousApplication) : pasteDestination
             session.updateFormatting(makeTranscriptFormatting(targetBundle: plannedDestination?.application.bundleIdentifier))
-            recording = ActiveRecording()
             if pauseMediaWhileDictating { mediaController.pauseIfPlaying() }
             keyboard.recordingStarted(
                 spaceMuteEnabled: spaceMuteEnabled,
@@ -165,38 +163,28 @@ extension AppState {
             )
             if editing {
                 spokenEdit = nil
-            } else if destination == .transcript {
+            } else if isDictation {
                 lastDelivery = nil
-                pasteDestination = plannedDestination
-                recording.liveTyper = pasteDestination.map { LiveTyper(pid: $0.application.processIdentifier, autoFocus: autoFocusField) }
-                var resolvedElement: AXUIElement?
-                if let destination = pasteDestination, destination.restoreFromDictate {
+                // The output owns the destination while recording.
+                pasteDestination = nil
+            }
+            output = makeOutput(destination: plannedDestination, isDictation: isDictation, paused: prompt || editing)
+            if isDictation {
+                if let destination = plannedDestination, destination.restoreFromDictate {
                     onClosePopover?()
                     if !prompt, autoPaste, typeWhileSpeaking, NSRunningApplication.current.isActive {
                         NSApp.yieldActivation(to: destination.application)
                         destination.application.activate(from: .current)
                     }
-                } else if !prompt, autoPaste, autoFocusField {
-                    if case .focused(let element) = recording.liveTyper?.prepareFocus() {
-                        resolvedElement = element
-                    }
                 }
-                recording.activeTarget = pasteDestination.map {
-                    DictationTarget.from(application: $0.application, element: resolvedElement)
-                }
-                recording.isTargetLocked = lockTargetByDefault && recording.activeTarget != nil
                 if enableFocusTracking {
-                    focusTracker.start(initialPID: recording.activeTarget?.pid, initialElement: recording.activeTarget?.element) { [weak self] event in
+                    focusTracker.start(initialPID: activeTarget?.pid, initialElement: activeTarget?.element) { [weak self] event in
                         self?.handleFocusChange(event)
                     }
                 }
             }
-            recording.promptRecording = prompt || editing
             syncLivePreviewState()
-            if recording.promptRecording {
-                recording.liveTyper = nil
-                prepareEnhancer()
-            }
+            if promptRecording { prepareEnhancer() }
             dictationState = .listening
             playCue(start: true)
             return true
@@ -244,13 +232,9 @@ extension AppState {
         }
         guard dictationState == .listening else { return }
         focusTracker.stop()
-        recording.handoffTask?.cancel()
-        let typer = recording.liveTyper
+        output.cancel()
         discardRecording()
         session.cancel()
-        if let typer, !typer.typed.isEmpty, !typer.revertInBackgroundIfNative() {
-            Task { _ = await typer.revertAsync(allowAppSwitch: false) }
-        }
         selection = nil
         spokenEdit = nil
         pasteDestination = nil
@@ -265,32 +249,17 @@ extension AppState {
         }
         guard dictationState == .listening else { return }
         focusTracker.stop()
-        let pendingHandoff = recording.handoffTask
-        recording.handoffTask = nil
-        let targetSnapshot = recording.activeTarget
-        let lockedSnapshot = recording.isTargetLocked
-        let destination = pasteDestination.map { base in
-            TextInjector.Destination(
-                application: base.application,
-                restoreFromDictate: base.restoreFromDictate,
-                returnToTarget: lockedSnapshot || (targetSnapshot?.hasField == true),
-                preferredElement: targetSnapshot?.element ?? base.preferredElement
-            )
-        }
-        let enhance = recording.promptRecording
+        output.stop()
+        let destination = output.destination
+        let enhance = promptRecording
         let previewText = dictionaryVoiceTarget != nil ? ""
             : session.previewCandidate.isEmpty ? session.liveTranscript : session.previewCandidate
         pasteDestination = nil
-        recording.activeTarget = nil
-        recording.isTargetLocked = false
-        recording.isTargetInBackground = false
-        recording.liveBufferNotice = false
         dictationState = .transcribing
         keyboard.transcriptionStarted()
-        // Close the mic now, even if a live-typing handoff is still finishing.
+        // Close the mic now, not when the task below gets to run.
         session.stopCapture()
         finishTask = Task {
-            await pendingHandoff?.value
             let result: DictationSession.Outcome?
             do {
                 result = try await session.finish()
@@ -315,7 +284,7 @@ extension AppState {
                 return
             }
             endFinishing()
-            let finished = recording
+            let finished = output
             discardRecording()
             switch result {
             case .dictionaryAlias(let id, let alias):
@@ -339,12 +308,10 @@ extension AppState {
                     showFeedback(.completed(entry, pasted: false), for: 2.2)
                 } else {
                     appendHistory(entry)
-                    await deliver(entry, from: finished, destination: destination, submit: submit)
+                    await deliver(entry, through: finished, submit: submit)
                 }
             case nil:
-                if let typer = finished.liveTyper, !typer.typed.isEmpty {
-                    _ = await typer.revertAsync(allowAppSwitch: false)
-                }
+                await finished.revert()
                 if let selection {
                     pasteDestination = destination
                     showDraft(selection.entry)
@@ -369,7 +336,7 @@ extension AppState {
     }
 
     private func discardRecording() {
-        recording = ActiveRecording()
+        output = LiveOutput()
         syncLivePreviewState()
     }
 

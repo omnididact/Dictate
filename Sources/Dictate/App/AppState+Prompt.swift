@@ -28,18 +28,8 @@ extension AppState {
     }
 
     func enablePromptModeWhileListening() {
-        recording.promptRecording = true
+        output.pause()
         syncLivePreviewState()
-        if let typer = recording.liveTyper {
-            recording.liveTyper = nil
-            if !typer.typed.isEmpty {
-                let previous = recording.promptRevertTask
-                recording.promptRevertTask = Task {
-                    await previous?.value
-                    _ = await typer.revertAsync(allowAppSwitch: false)
-                }
-            }
-        }
         prepareEnhancer()
         onPillVisibilityNeedsUpdate?()
         onMenuBarNeedsUpdate?()
@@ -48,10 +38,9 @@ extension AppState {
     func togglePromptRecording() {
         if dictationState == .listening {
             guard canSwitchToPrompt else { return }
-            if recording.promptRecording {
-                recording.promptRecording = false
+            if promptRecording {
+                output.resume()
                 syncLivePreviewState()
-                resumeLiveTypingAfterPrompt()
                 onPillVisibilityNeedsUpdate?()
                 onMenuBarNeedsUpdate?()
             } else {
@@ -180,8 +169,9 @@ extension AppState {
     }
 
     private var enhancer: PromptEnhancer {
-        let context: EnhancementContext = spokenEdit != nil || (selection != nil && recording.promptRecording)
-            ? .voiceEdit : .resolve(bundle: pasteDestination?.application.bundleIdentifier, enabled: contextualEnhance)
+        let context: EnhancementContext = spokenEdit != nil || (selection != nil && promptRecording)
+            ? .voiceEdit : .resolve(bundle: (output.destination ?? pasteDestination)?.application.bundleIdentifier,
+                                    enabled: contextualEnhance)
         return PromptEnhancer(provider: promptProvider, style: promptStyle, context: context,
                               model: promptModels[promptProvider.rawValue], effort: promptEfforts[promptProvider.rawValue])
     }
@@ -266,8 +256,8 @@ extension AppState {
     func acceptPrompt(copyOnly: Bool) {
         guard case .promptReview(let review) = dictationState, !review.isDraft else { return }
         let source = review.entry
-        let output = TranscriptionEntry(text: review.text(original: showOriginalPrompt),
-                                        audioDuration: source.audioDuration, inferenceDuration: source.inferenceDuration)
+        let accepted = TranscriptionEntry(text: review.text(original: showOriginalPrompt),
+                                          audioDuration: source.audioDuration, inferenceDuration: source.inferenceDuration)
         let destination = pasteDestination
         let selected = selection
         selection = nil
@@ -276,13 +266,14 @@ extension AppState {
         keyboard.setPromptActive(false)
         discardWarmEnhancer()
         if copyOnly || !autoPaste {
-            copyEntry(output)
+            copyEntry(accepted)
             lastDelivery = .copied
-            showFeedback(.completed(output, pasted: false), for: 0.48)
+            showFeedback(.completed(accepted, pasted: false), for: 0.48)
         } else {
             setUndoable(nil)
             dictationState = .transcribing
-            Task { await deliver(output, destination: destination, selection: selected) }
+            let paste = makeOutput(destination: destination)
+            Task { await deliver(accepted, through: paste, selection: selected) }
         }
     }
 }

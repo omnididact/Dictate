@@ -33,7 +33,8 @@ final class AppState {
     var isAccessibilityGranted: Bool = TextInjector.isAccessibilityGranted
     var hasAutoPastePermission = TextInjector.canAutoPaste
     var availablePromptProviders: Set<PromptProvider> = []
-    var recording = ActiveRecording()
+    /// Where the current recording's words go; replaced whole for each recording.
+    var output = LiveOutput()
     var launchAtLoginEnabled = SMAppService.mainApp.status == .enabled
     /// True while onboarding's "Try it" step is on screen, so the pill treats that dictation as practice.
     var practiceDictationActive = false
@@ -88,10 +89,10 @@ final class AppState {
     var onClosePopover: (() -> Void)?
     var onPillVisibilityNeedsUpdate: (() -> Void)?
 
-    var activeTarget: DictationTarget? { recording.activeTarget }
-    var isTargetLocked: Bool { recording.isTargetLocked }
-    var isTargetInBackground: Bool { recording.isTargetInBackground }
-    var promptRecording: Bool { recording.promptRecording }
+    var activeTarget: DictationTarget? { output.status.target }
+    var isTargetLocked: Bool { output.status.isLocked }
+    var isTargetInBackground: Bool { output.status.isInBackground }
+    var promptRecording: Bool { output.isPaused }
     var modelStatus: ModelStatus {
         if let modelDownloadProgress { return .downloading(modelDownloadProgress) }
         if let modelDownloadError { return .error(modelDownloadError) }
@@ -441,8 +442,8 @@ final class AppState {
                 if !review.isDraft { retryPrompt() }
             }
         }
-        session.onCommittedTranscript = { [weak self] in self?.typeLive($0, allowShrink: false) }
-        session.onCommittedVoiceCorrection = { [weak self] in self?.typeLive($0, allowShrink: true) }
+        session.onCommittedTranscript = { [weak self] in self?.output.commit($0) }
+        session.onCommittedVoiceCorrection = { [weak self] in self?.output.commit($0, allowShrink: true) }
         session.onCaptureEnded = { [weak self] in
             guard let self else { return }
             keyboard.recordingEnded()
