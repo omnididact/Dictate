@@ -577,6 +577,42 @@ struct DictationArchitectureTests {
         #expect(clock.sleeperCount == 0)
     }
 
+    @Test(arguments: [false, true])
+    func retryingAHeldRecordingKeepsTheModelLoaded(underMemoryPressure: Bool) async throws {
+        let audio = StreamingFixtureAudio()
+        let transcriber = GatedTranscriber()
+        let clock = ManualClock()
+        let session = DictationSession(audio: audio, transcriber: transcriber, previewInterval: .milliseconds(20),
+                                       idleUnloadDelay: .seconds(60), clock: clock)
+        session.warmUp()
+        await waitUntil { session.modelStatus == .ready }
+        #expect(try session.start(deviceID: nil, destination: .transcript, formatting: .init(dictionary: [], spokenPrefix: nil)))
+        await clock.waitForSleepers()
+        audio.append(value: 0.2, count: ParakeetEngine.sampleRate * 40)
+        await clock.tick()
+        audio.append(value: 0.2, count: ParakeetEngine.sampleRate * 20)
+        await transcriber.failNextCall()
+        await #expect(throws: ParakeetError.self) { _ = try await session.finish() }
+        await clock.waitForSleepers()
+
+        let gate = await transcriber.holdNextCall()
+        let retry = Task { try await session.finishHeldRecording() }
+        await transcriber.entered.wait()
+        if underMemoryPressure { session.handleMemoryPressure() } else { clock.advance(by: .seconds(60)) }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await transcriber.unloads == 0)
+        gate.fire()
+        guard case .transcript = try await retry.value else {
+            Issue.record("The retry returned nothing")
+            return
+        }
+
+        // The idle timer starts again once the retry is done with the model.
+        await clock.waitForSleepers()
+        clock.advance(by: .seconds(60))
+        await waitUntil { session.modelStatus == .standby }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["DICTATE_BENCH_PCM"] != nil))
     func compareStopLatencyWithFullTranscription() async throws {
         let path = try #require(ProcessInfo.processInfo.environment["DICTATE_BENCH_PCM"])
@@ -954,6 +990,39 @@ private struct FixtureTranscriber: DictationTranscriber {
             inferenceDurationSeconds: 0.01,
             tokenCount: 7
         )
+    }
+}
+
+private actor GatedTranscriber: DictationTranscriber {
+    let entered = Wakeup()
+    private(set) var unloads = 0
+    private var loaded = false
+    private var fails = false
+    private var gate: Wakeup?
+
+    func failNextCall() { fails = true }
+    func holdNextCall() -> Wakeup {
+        let wakeup = Wakeup()
+        gate = wakeup
+        return wakeup
+    }
+    func warmUp() async throws { loaded = true }
+    func unload() async {
+        loaded = false
+        unloads += 1
+    }
+    func transcribe(samples: [Float]) async throws -> TranscriptionResult {
+        guard loaded else { throw ParakeetError.modelNotLoaded }
+        if fails {
+            fails = false
+            throw ParakeetError.missingModelOutput("encoder")
+        }
+        if let gate {
+            self.gate = nil
+            entered.fire()
+            await gate.wait()
+        }
+        return TranscriptionResult(text: "hello world", audioDurationSeconds: 1, inferenceDurationSeconds: 0.01, tokenCount: 2)
     }
 }
 

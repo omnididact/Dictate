@@ -189,6 +189,7 @@ final class DictationSession {
 
     private var cache = PreviewCache()
     private var isFinishing = false
+    @ObservationIgnored private var heldRetries = 0
     @ObservationIgnored private var stoppedSamples: [Float]?
     private var heldTranscription: PendingTranscription?
     @ObservationIgnored private var consecutivePreviewFailures = 0
@@ -388,6 +389,12 @@ final class DictationSession {
     func finishHeldRecording() async throws -> Outcome? {
         guard let held = heldTranscription else { return nil }
         heldTranscription = nil
+        cancelIdleUnload()
+        heldRetries += 1
+        defer {
+            heldRetries -= 1
+            scheduleIdleUnloadIfNeeded()
+        }
         do {
             return try await transcribe(held, warmUpTimeout: nil)
         } catch {
@@ -493,6 +500,7 @@ final class DictationSession {
               modelStatus == .ready,
               capture == nil,
               !isFinishing,
+              heldRetries == 0,
               warmUpTask == nil else { return }
 
         idleUnloadTask = Task { [weak self, clock] in
@@ -505,7 +513,7 @@ final class DictationSession {
     /// Unloads only while nothing is loading. A warm-up that starts later waits for this unload
     /// to finish first, so a stale unload can never empty a freshly loaded model.
     private func unloadIfIdle() async {
-        guard capture == nil, !isFinishing, modelStatus == .ready, warmUpTask == nil, !isUnloading else { return }
+        guard capture == nil, !isFinishing, heldRetries == 0, modelStatus == .ready, warmUpTask == nil, !isUnloading else { return }
         idleUnloadTask = nil
         modelStatus = .standby
         isUnloading = true
@@ -517,7 +525,7 @@ final class DictationSession {
     /// Frees the model only when the system is critically short of memory, and only for people who
     /// opted into unloading. Routine pressure warnings are common on a busy Mac and would make the
     /// next dictation wait for a reload.
-    private func handleMemoryPressure() {
+    func handleMemoryPressure() {
         guard idleUnloadDelay != nil, capture == nil, !isFinishing, heldTranscription == nil else { return }
         cancelIdleUnload()
         Task { [weak self] in await self?.unloadIfIdle() }
