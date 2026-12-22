@@ -247,7 +247,9 @@ struct DictationContractTests {
         audio.append(value: 0.2, count: 3_200)
         clock.advance(by: .milliseconds(10))
         await transcriber.started.wait()
-        for _ in 0..<200 where !session.streamingStalled { try await Task.sleep(for: .milliseconds(10)) }
+        await clock.waitForSleepers(timeouts: true)
+        clock.advance(by: .milliseconds(60))
+        await waitUntil { session.streamingStalled }
         #expect(session.streamingStalled)
         session.cancel()
         #expect(!session.streamingStalled)

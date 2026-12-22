@@ -100,3 +100,33 @@ private actor FileTranscriber: DictationTranscriber {
     func unload() async { unloads += 1 }
     func transcribe(samples: [Float]) async throws -> TranscriptionResult { throw ParakeetError.modelNotLoaded }
 }
+
+@Suite(.timeLimit(.minutes(1))) @MainActor struct SpeechModelWaitTests {
+    @Test func waitingForASlowLoadTimesOutOnTheInjectedClock() async {
+        let clock = ManualClock()
+        let finish = Wakeup()
+        let model = SpeechModel(transcriber: SlowTranscriber(finish: finish), directory: nil,
+                                idleUnloadDelay: nil, clock: clock)
+        model.warmUp()
+        let use = model.use()
+        defer { use.release() }
+        let waiting = Task { try await use.waitUntilReady(timeout: .seconds(20)) }
+        await clock.waitForSleepers(timeouts: true)
+        clock.advance(by: .seconds(20))
+        await #expect(throws: DictationSession.Failure.modelLoadTimedOut) { try await waiting.value }
+
+        let cancelled = Task { try await use.waitUntilReady(timeout: nil) }
+        cancelled.cancel()
+        await #expect(throws: CancellationError.self) { try await cancelled.value }
+
+        finish.fire()
+        await #expect(throws: Never.self) { try await use.waitUntilReady(timeout: .seconds(20)) }
+    }
+}
+
+private struct SlowTranscriber: DictationTranscriber {
+    let finish: Wakeup
+    func warmUp() async throws { await finish.wait() }
+    func unload() async {}
+    func transcribe(samples: [Float]) async throws -> TranscriptionResult { throw ParakeetError.modelNotLoaded }
+}
